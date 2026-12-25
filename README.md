@@ -58,6 +58,11 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
   restart ffmpeg for seeks).
 - If the first stream URLs fail to open, the player re-resolves them once and
   retries.
+- Leaving a video (B, or the stream ending) returns to the same results grid:
+  the player starts `resume_ui.py` detached, which presses A once PyUI's Apps
+  menu is back (YouTube is still the selected app) and `youtube_a30.run()`
+  reopens the grid saved in `/tmp/yt_resume.json` — same search, page, scroll
+  and selection, thumbnails straight from the cache.
 - While a video plays, the player also guards Spruce's `a30-system.json`
   (volume/Wi-Fi settings): Spruce's own volume save can leave that file empty
   when the rockers are tapped very fast; the player keeps a last-good copy and

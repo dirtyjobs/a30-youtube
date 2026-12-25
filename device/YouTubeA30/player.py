@@ -42,6 +42,7 @@ LIB_PATH = "/mnt/SDCARD/spruce/a30/sdl2:" + STREAM + "/lib"
 EV_KEY, EV_ABS = 1, 3
 SYS_JSON = "/mnt/SDCARD/Saves/a30-system.json"
 GOOD_JSON = STREAM + "/a30-system.good.json"
+RESUMER = STREAM + "/resume_ui.py"
 PY = "/mnt/SDCARD/spruce/bin/python/bin/python3.10"
 YTDLP = STREAM + "/yt-dlp"
 YDL_FORMAT = "bv*[height<=480][ext=mp4][vcodec^=avc1]+ba[ext=m4a]"
@@ -81,6 +82,23 @@ def log(msg):
             f.write("%s %s\n" % (time.strftime("%H:%M:%S"), msg))
     except OSError:
         pass
+
+
+def _auto_resume():
+    """Ending playback should land back in the results list, not the Apps menu.
+
+    PyUI has to be out of the way while ffplay owns the screen and the sound
+    card, so playback is a handoff and PyUI restarts afterwards. A detached
+    helper (resume_ui.py) waits for the menu and presses A on the Apps entry
+    (YouTube is the selected app after a handoff); youtube_a30.run() then finds
+    /tmp/yt_resume.json and opens the saved results grid at the same row.
+    """
+    try:
+        subprocess.Popen([PY, RESUMER], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except Exception as e:
+        log("resume helper failed to start: %s" % e)
 
 
 def show_buffering():
@@ -353,6 +371,7 @@ def run():
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:
             pass
+        _auto_resume()
         return 1
     pad = open(PAD, "rb", buffering=0)
     evsize = struct.calcsize("llHHi")
@@ -405,6 +424,7 @@ def run():
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:
             pass
+        _auto_resume()
         log("player exit")
     return 0
 

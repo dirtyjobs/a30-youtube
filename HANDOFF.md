@@ -35,7 +35,17 @@ packaging patterns).
    to `/tmp/yt_play.txt` → `sh /mnt/SDCARD/App/YouTubeA30/play.sh` written to
    `/tmp/cmd_to_run.sh` → `Display.deinit_display(); os.sync(); os._exit(0)`.
 5. `principal.sh` runs `play.sh` → `exec player.py` (the controller, see below).
-   After the player exits PyUI restarts on the Apps menu with YouTube selected.
+   When the player ends (B, or the stream ending) it starts `resume_ui.py`
+   detached and exits; PyUI restarts on the Apps menu with YouTube still
+   selected, `resume_ui.py` waits for MainUI (~8 s) and presses A on
+   `/dev/input/event3` (key 57) — retried every 2.6 s until `/tmp/yt_opened`
+   appears — and `youtube_a30.run()` finds `/tmp/yt_resume.json` (written when
+   the user pressed A on a result) and opens the same grid again (search term,
+   results+page, scroll, selection; thumbnails from the cache). Without the
+   resume file a normal launch still starts at the home list. Verified by
+   simulation: fabricated `/tmp/yt_resume.json`, killed MainUI, ran
+   `resume_ui.py` → log "resume 'snes' sel 2 page 1 (12 rows)" and the grid
+   on the panel (screenshot).
 
 ## player.py (the playback controller)
 

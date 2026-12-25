@@ -35,6 +35,8 @@ PLAY_SCRIPT = APP_DIR + "/play.sh"
 THUMB_DIR = APP_DIR + "/thumbs"
 CURL = "/mnt/SDCARD/spruce/bin/curl"
 THUMB_URL = "https://i.ytimg.com/vi/%s/mqdefault.jpg"
+RESUME_FILE = "/tmp/yt_resume.json"
+MARKER = "/tmp/yt_opened"
 
 # h264 only (the A33 has no AV1 decoder), <=480p video + m4a audio
 FORMAT = "bv*[height<=480][ext=mp4][vcodec^=avc1]+ba[ext=m4a]"
@@ -448,12 +450,43 @@ def _busy(ui, title, line, sub, fn):
     return box.get("r")
 
 
-def run(**kwargs):
-    _log("open")
-    ui = _Ui()
-    thumbs = _Thumbs()
+def _save_resume(term, results, page, sel, top_idx):
+    """State for coming back to this results grid after playback ends."""
+    try:
+        with open(RESUME_FILE, "w") as f:
+            json.dump({"term": term, "results": results, "page": page,
+                       "sel": sel, "top_idx": top_idx, "ts": time.time()}, f)
+    except OSError:
+        pass
+
+
+def _take_resume():
+    try:
+        with open(RESUME_FILE) as f:
+            d = json.load(f)
+        os.remove(RESUME_FILE)
+    except Exception:
+        return None
+    if not isinstance(d, dict) or not d.get("term") or not d.get("results"):
+        return None
+    try:
+        if time.time() - float(d.get("ts", 0)) > 1800:
+            return None
+        res = d["results"]
+        if not all(isinstance(r, dict) and r.get("id") for r in res):
+            return None
+        d["page"] = max(1, int(d.get("page", 1)))
+        d["sel"] = max(0, min(int(d.get("sel", 0)), len(res) - 1))
+        d["top_idx"] = max(0, int(d.get("top_idx", 0)))
+    except Exception:
+        return None
+    return d
+
+
+def _choose_search(ui):
+    """Home list (Search... + recents) -> keyboard -> yt-dlp search.
+    Returns (term, results) or None when the user backs out of the home list."""
     while True:
-        # ---- home: Search... + recent terms
         recent = _load_recent()
         rows = ["Search..."] + recent
         sel, top_idx = 0, 0
@@ -465,8 +498,7 @@ def run(**kwargs):
                 continue
             inp = Controller.last_input()
             if inp == ControllerInput.B:
-                _log("close")
-                return
+                return None
             if inp == ControllerInput.DPAD_UP:
                 sel = len(rows) - 1 if sel <= 0 else sel - 1
             elif inp == ControllerInput.DPAD_DOWN:
@@ -485,7 +517,6 @@ def run(**kwargs):
         if not term:
             continue
 
-        # ---- search
         ui.message("YouTube", "Searching...", ui.cut(term))
         _log("search %r" % term)
         try:
@@ -499,10 +530,37 @@ def run(**kwargs):
             ui.message("YouTube", "No results", ui.cut(term))
             time.sleep(2.5)
             continue
+        return term, results
+
+
+def run(**kwargs):
+    _log("open")
+    try:
+        with open(MARKER, "w") as f:
+            f.write(str(os.getpid()))
+    except OSError:
+        pass
+    ui = _Ui()
+    thumbs = _Thumbs()
+    resume = _take_resume()
+    while True:
+        if resume is not None:
+            term = resume["term"]
+            results = resume["results"]
+            page = resume["page"]
+            sel = resume["sel"]
+            top_idx = resume["top_idx"]
+            _log("resume %r sel %d page %d (%d rows)" % (term, sel, page, len(results)))
+            resume = None
+        else:
+            picked = _choose_search(ui)
+            if picked is None:
+                _log("close")
+                return
+            term, results = picked
+            page, sel, top_idx = 1, 0, 0
 
         # ---- thumbnail rows: results + "More results (page N)" entry
-        page = 1
-        sel, top_idx = 0, 0
         back_to_search = False
         state = None
         while not back_to_search:
@@ -561,6 +619,7 @@ def run(**kwargs):
                     state = None
                     continue
                 r = item
+                _save_resume(term, results, page, sel, top_idx)
                 ui.message("YouTube", "Starting...", ui.cut(r["title"]))
                 _log("resolve %s" % r["id"])
                 try:
