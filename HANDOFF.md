@@ -101,6 +101,18 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   and the first ~8 steps up from mute are near-silent.
 - History: level was found at 0 (muted) more than once — check `.vol` and
   `amixer sget 'Soft Volume Master'` before blaming the player.
+- **a30-system.json can become 0 bytes under rapid rocker hammering.** Every
+  key release runs `jq ".vol=N" $SYSTEM_JSON > $SYSTEM_JSON.tmp && mv` (A30.sh
+  `save_volume_to_config_file`, fixed tmp name, no locking). Overlapping writes
+  can leave invalid JSON; jq on invalid input prints nothing and still exits 0,
+  so the mv installs a 0-byte file, after which `get_volume_level` returns empty
+  and volume up/down silently do nothing (`[ -lt 20 ]` errors). Seen live after
+  the user spammed the rockers (~6 presses/s). When that file is empty and PyUI
+  starts it writes a default: `vol 0, wifi 0` — restore `vol` and set `wifi` to
+  1 or Spruce may turn the network off. Fix from here: load JSON with python,
+  set vol/wifi, os.replace. Verified: after restore, injected 115 → vol 13 /
+  mixer 166, 114 → 12 / 153.
+  Normal tapping and holding (0.3 s repeat) are fine.
 
 ## Gotchas
 
