@@ -38,6 +38,31 @@ VF = ("transpose=2,scale=480:640:force_original_aspect_ratio=decrease,"
 LIB_PATH = "/mnt/SDCARD/spruce/a30/sdl2:/mnt/SDCARD/stream/libs"
 
 EV_KEY, EV_ABS = 1, 3
+PY = "/mnt/SDCARD/spruce/bin/python/bin/python3.10"
+YTDLP = STREAM + "/yt-dlp"
+YDL_FORMAT = "bv*[height<=480][ext=mp4][vcodec^=avc1]+ba[ext=m4a]"
+
+
+def yt_env():
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "TZ", "SSL_CERT_FILE")}
+    env.setdefault("HOME", "/tmp")
+    return env
+
+
+def resolve_urls(vid):
+    """Fresh googlevideo URLs for a video id (used when the first pair 403s)."""
+    try:
+        p = subprocess.run([PY, YTDLP, "-g", "-f", YDL_FORMAT, "--no-warnings",
+                            "https://www.youtube.com/watch?v=" + vid],
+                           capture_output=True, text=True, timeout=240,
+                           env=yt_env(), cwd=STREAM)
+    except Exception as e:
+        log("re-resolve failed: %s" % e)
+        return None, None
+    lines = [l.strip() for l in (p.stdout or "").splitlines() if l.strip()]
+    if len(lines) < 2:
+        return None, None
+    return lines[0], lines[1]
 # Spruce's joypad daemon (4.7.0, measured) maps the physical buttons onto
 # Xbox-style codes with A and B swapped: physical B -> 304 (BTN_A) and
 # physical A -> 305 (BTN_B).  So pause is 305 and quit is 304.
@@ -226,6 +251,7 @@ def run():
         time.sleep(3)
         return 1
     vurl, aurl = lines[0], lines[1]
+    vid = lines[3] if len(lines) > 3 else ""
     try:
         subprocess.run(["sh", LONG_TASK, "start", "youtube"], timeout=10,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -233,7 +259,18 @@ def run():
         pass
 
     player = Player(vurl, aurl)
-    if not player.start_checked(0.0):
+    started = player.start_checked(0.0)
+    if not started and vid:
+        log("start failed, re-resolving %s" % vid)
+        show_buffering()
+        v2, a2 = resolve_urls(vid)
+        if v2 and a2:
+            player.vurl, player.aurl = v2, a2
+            log("fresh urls, retrying")
+            started = player.start_checked(0.0)
+        else:
+            log("re-resolve failed")
+    if not started:
         log("could not start playback")
         player.stop()
         try:

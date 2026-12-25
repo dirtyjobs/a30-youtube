@@ -200,9 +200,9 @@ def _resolve(vid):
     return lines[0], lines[1]
 
 
-def _hand_off(title, video_url, audio_url):
+def _hand_off(title, video_url, audio_url, vid):
     with open(PLAY_FILE, "w") as f:
-        f.write(video_url + "\n" + audio_url + "\n" + title + "\n")
+        f.write(video_url + "\n" + audio_url + "\n" + title + "\n" + vid + "\n")
     with open(CMD_FILE, "w") as f:
         f.write("sh %s" % PLAY_SCRIPT)
     _log("handoff %s" % title)
@@ -301,7 +301,7 @@ def run(**kwargs):
                     ui.message("YouTube", "Could not get video", ui.cut(str(e)))
                     time.sleep(3)
                     continue
-                _hand_off(r["title"], v, a)
+                _hand_off(r["title"], v, a, r["id"])
                 ui.message("YouTube", "Opening...", ui.cut(r["title"]))
                 time.sleep(0.4)
                 _exit_pyui()
