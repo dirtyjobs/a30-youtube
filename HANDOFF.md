@@ -1,123 +1,164 @@
 # HANDOFF — a30-youtube
 
-_Last updated 2026-12-25. Device was off at hand-off time._
+_Last updated 2026-12-25 evening. Working app on the device: Apps menu → YouTube →
+on-screen keyboard search → results list → video plays full screen with sound.
+Controls: A pause, B quit, D-pad L/R seek ±10 s, top volume rockers (Spruce's
+watchdog, `Soft Volume Master`). Last test round: A/B were swapped (fixed below);
+pause/seek/volume verification still in progress._
 
 ## What this is
 
-A native Spruce YouTube app for the **Miyoo A30 on Spruce 4.7.0**: PyUI-native front end
-(d-pad search with PyUI's on-screen keyboard, `yt-dlp ytsearch` results list) + armhf
-**ffplay** built for Spruce's Mali SDL2. Targets 480p H.264/AAC max (software decode; the
-A33 software-decodes 640x480@30 at ~65% of one core, proven by the moonlight work).
+A native Spruce YouTube app for the **Miyoo A30 on Spruce 4.7.0**: PyUI-native
+front end (`pyuiEntry`, PyUI's on-screen keyboard, `yt-dlp ytsearch`) + armhf
+**ffplay** (FFmpeg 3.2.18, Spruce SDL2 + ALSA), ≤480p H.264/AAC.
 
-Prior art considered and rejected in favour of building our own: **PocketStream**
-(https://github.com/IC-0n417/PocketStream, MIT, Go armv7) is a YouTube client for the
-Miyoo Mini Plus on **OnionOS** — different board/GUI, explicitly doesn't support the A30;
-it would need a port. There is also an FFplay port for the Miyoo Mini family
-(Producdevity/MiyooMini-Ports) — the player half only. Nothing YouTube-related exists for
-the A30 yet.
+Spruce is open source: `github.com/spruceUI/spruceOS` (default branch
+`Development`). Its `RetroArch/platform/a30.button.mapping.nightmare.txt`
+documents the A30 input stack — read it before touching buttons.
 
-Related repo / toolchain: https://github.com/dirtyjobs/moonlight-a30 (public) — same
-container, libs and device packaging patterns.
+Related repo: https://github.com/dirtyjobs/moonlight-a30 (same container, libs,
+packaging patterns).
 
-## Current state (2026-12-25)
+## Working flow
 
-Done:
-- Repo created (private): `github.com/dirtyjobs/a30-youtube`.
-- **ffplay built** on Cybertron in the armhf stretch container from FFmpeg 3.2.18:
-  - binary: `cybertron:~/build/moonlight-a30/out/bin/ffplay` (11.7 MB, static ffmpeg
-    libs, dynamic SDL2/ALSA; needs GLIBC ≤ 2.17 only so fine on the device's 2.23).
-  - build script: `cybertron:~/build/moonlight-a30/src/ffplay_build.sh`
-    (`/src/ffplay_build.sh` in container `mlbuild`); logs `/tmp/ffconf.log`,
-    `/tmp/ffmake.log` in the container.
-  - 3 extra runtime libs copied into `~/build/moonlight-a30/out/libs/`:
-    `libXv.so.1`, `libxcb-shape.so.0`, `libxcb-xfixes.so.0` (everything else ffplay
-    needs is already in the moonlight libs bundle).
-- Container `mlbuild` is running on Cybertron (stretch, `/src` = `~/build/moonlight-a30/src`,
-  `/out` = `.../out`).
+1. Apps menu → **YouTube** (`/mnt/SDCARD/App/YouTubeA30/`, `pyuiEntry:
+   youtube_a30:run`; PyUI unloads it on return).
+2. Home: `Search...` + last 5 searches (`recent.txt`). OSK via
+   `OnScreenKeyboard().get_input("Search YouTube")`.
+3. `yt-dlp --flat-playlist -J "ytsearch12:<terms>"` (~17 s).
+4. Results list → pick → `yt-dlp -g -f
+   "bv*[height<=480][ext=mp4][vcodec^=avc1]+ba[ext=m4a]"` (~16-70 s) → two URLs
+   to `/tmp/yt_play.txt` → `sh /mnt/SDCARD/App/YouTubeA30/play.sh` written to
+   `/tmp/cmd_to_run.sh` → `Display.deinit_display(); os.sync(); os._exit(0)`.
+5. `principal.sh` runs `play.sh` → `exec player.py` (the controller, see below).
+   After the player exits PyUI restarts on the Apps menu with YouTube selected.
 
-Not yet done (nothing is on the device yet):
-- ffplay + the 3 new libs not shipped to the A30.
-- **yt-dlp not installed** on the device.
-- No app code written yet.
-- No playback test, no ytsearch test.
+## player.py (the playback controller)
 
-## Design decisions (settled with the user)
+`play.sh` just execs `/mnt/SDCARD/App/YouTubeA30/player.py`. It owns the pad
+(`/dev/input/event4`) and runs `ffmpeg` (Spruce static build, gnutls) muxing the
+two URLs to MPEG-TS on a pipe → our `ffplay` reads stdin with the rotation filter
+`transpose=2,scale=480:640:force_original_aspect_ratio=decrease,pad=480:640:(ow-iw)/2:(oh-ih)/2`.
 
-- **Search, not URLs**: the user types search terms on the A30; no URL pasting. Use
-  PyUI's own on-screen keyboard (`App/PyUI/main-ui/display/on_screen_keyboard.py`,
-  `OnScreenKeyboard().get_input(title_text, starting_text="")` — d-pad QWERTY, returns
-  text).
-- **PyUI-native app**: `pyuiEntry` Python app running inside PyUI's process (like
-  Cheevos) so it gets Display/Controller/Theme/OSK for free. PyUI docs on device:
-  `/mnt/SDCARD/App/PyUI/docs/apps_in_pyui_readme.txt`; source `/mnt/SDCARD/App/PyUI/main-ui/`.
-- **Results**: `yt-dlp "ytsearch12:<terms>" --flat-playlist -J` → titles/channels/durations/id;
-  optional thumbnails `https://i.ytimg.com/vi/<id>/mqdefault.jpg`.
-- **Playback**: ffplay with Spruce's SDL2 (`/mnt/SDCARD/spruce/a30/sdl2`) + `stream/libs`
-  bundle, ALSA audio (real ALSA works when launched from the Apps menu — PyUI exits first).
-- **Open design question — how the PyUI-native app hands off to ffplay**: an app running
-  inside PyUI cannot draw a fullscreen video while PyUI keeps painting the framebuffer
-  (flicker seen during moonlight testing). The normal Spruce flow is: PyUI writes
-  `/tmp/cmd_to_run.sh` and exits → `principal.sh` runs it → PyUI restarts afterwards.
-  Need to find the supported way for a pyuiEntry app to trigger that (look at how
-  Cheevos / other in-PyUI apps launch outside apps, or have the PyUI app write the
-  selected video id to a file and provide a `launch` script in config.json that plays
-  it). Check `App/PyUI/main-ui/apps/native_app.py`, `script_app.py`, and the launch
-  command PyUI writes into `/tmp/cmd_to_run.sh`.
+- **A / START** = pause/resume (SIGSTOP/SIGCONT of ffplay; ffmpeg blocks on the
+  full pipe).
+- **B / SELECT** = quit.
+- **D-pad left/right** = seek −10 / +10 s. A pipe cannot be seeked, so the
+  pipeline is restarted with `-ss <pos>` on both inputs; position is tracked
+  from wall clock minus paused time. Retries once, falls back to the old
+  position, logs rcs.
+- **Buffering**: `show_buffering()` writes `buffering.raw` (480x640 RGBA,
+  pre-rendered "Buffering...", fb orientation) to `/dev/fb0` before every
+  (re)start so the gap is not black.
+- `long_task.sh start/end youtube` holds off Spruce's idle shutdown.
+- `ffplay` is started with `FFPLAY_NOGAMEPAD=1` (patched ffplay skips its own
+  gamepad init so the two do not fight).
+- Logs: `/mnt/SDCARD/stream/youtube.log` (player events incl. `pad A -> pause`,
+  `pad key N (ignored)`, `play from Xs`, `audio /dev/snd/...` at +8 s,
+  `ffplay ended rc=`); `ytmux.log` (ffmpeg), `ffplay.log` (ffplay stderr),
+  `youtube-ui.log` (app events).
 
-## Device / environment facts
+### A30 button codes (measured on 4.7.0)
 
-- A30: `root@192.168.0.180` (dropbear, password-only, user has the password), Spruce
-  4.7.0, glibc 2.23 armhf, kernel 3.4.39, 512 MB RAM, 480×640 portrait panel,
-  RTL8188FU 2.4 GHz Wi-Fi. Details: memorybanks `homelab/miyoo-a30.md`.
-- **Device power quirk**: with the charger plugged in it sits on red LED and ignores
-  power button — unplug then hold POWER. Device idle-powers-off quickly in menus.
-- Device time is fine; it syncs via NTP at boot when Wi-Fi is up.
-- Spruce environment: rootfs read-only squashfs; `/mnt/SDCARD` writable; SSH
-  password-only (no authorized_keys possible); no `python3` in PATH under SSH →
-  use `/mnt/SDCARD/spruce/bin/python/bin/python3.10` (has pip; `SSL_CERT_FILE`
-  is set by Spruce). No `nohup`, `timeout`, `pkill`, `python3` applets/binaries
-  in PATH over SSH — use `ps | grep` + `kill`, and the full python path.
-- `/mnt/SDCARD/stream/` already holds the moonlight bundle: `bin/moonlight`,
-  `libs/` (128 .so now incl. the 3 new ones), `keys/`, `alsa-null.conf`,
-  `app.txt`, `rotate.txt`. Reuse its `libs/` for ffplay.
-- Spruce app layout: `/mnt/SDCARD/App/<Name>/config.json` + `launch.sh` (+ icon.png);
-  app runs after PyUI exits; log to a file on the card for debugging since
-  stdout is `/dev/null` in `principal.sh`.
-- SSH helper used from Box: `~/.hermes/profiles/homelab/cache/scratch/ssh_pw.py`
-  (pty password helper; `SSH_PTY=1` for a remote pty so stdout is line-buffered).
-- HTTP transfer trick to the device: serve a dir on Box with
-  `python3 -m http.server 8005 --bind 0.0.0.0`, fetch on the A30 with
-  `/mnt/SDCARD/spruce/bin/curl -o <file> http://<box>:8005/<file>`.
+Spruce's closed-source `joypad` daemon reads `/dev/input/event3` (gpio-keys) and
+feeds the virtual `MIYOO Pad1` (`/dev/input/event4`, Xbox-360 ids) with **A and
+B swapped into Xbox names**:
 
-## Next steps
+| physical (event3) | Pad1 (event4) |
+|---|---|
+| A (57) | **305** (BTN_B) |
+| B (29) | **304** (BTN_A) |
+| X (42) / Y (56) | 308 / 307 |
+| L1 (15) / R1 (14) | 310 / 311 |
+| START (28) / SELECT (97) | 315 / 314 |
+| D-pad (103-106) | ABS_HAT0Y / ABS_HAT0X |
+| volume rockers (114/115) | **no Pad1 event** — only Spruce's buttons_watchdog |
 
-1. When the A30 is on (Wi-Fi + SSH):
-   - Ship `ffplay` + the 3 new libs to `/mnt/SDCARD/stream/` (tar over the HTTP
-     server, or `scp`-style via FTP/HTTP; remember FAT32 has no symlinks — use
-     plain files, the out/libs copies are already dereferenced).
-   - Smoke test: `cd /mnt/SDCARD/stream/bin && LD_LIBRARY_PATH=/mnt/SDCARD/spruce/a30/sdl2:/mnt/SDCARD/stream/libs ./ffplay -version`.
-     Then a real playback test (need a small mp4 — could download one with yt-dlp
-     on Box and push it, or generate with ffmpeg; note ffplay fullscreen flags:
-     `-autoexit`, `-x 640 -y 480`; rotation like moonlight's rotate 90 may be needed:
-     check whether ffplay/SDL2 rotates via DISPLAY_ROTATION or needs `-vf transpose`
-     / a window-rotation trick — the A30 panel is portrait 480×640; moonlight patch
-     handled rotation itself).
-2. yt-dlp: download the universal zipapp (`yt-dlp` release, Python ≥3.9 compatible) to
-   `/mnt/SDCARD/stream/yt-dlp`, test with the device's python 3.10:
-   `--version`, `--dump-single-json "ytsearch3:retro gaming" --flat-playlist`,
-   and stream URL extraction (watch for the JS-runtime requirement of recent yt-dlp;
-   may need `--extractor-args` or a bundled JS runtime — test early).
-3. Read PyUI's in-process app API on the device and write the app:
-   - `App/YouTubeA30/config.json` (`"pyuiEntry": "<module>:run"`, label, icon, description,
-     devices:["MIYOO_A30"]) and the Python module in the app dir.
-   - Menu: search (OSK) / recent searches / queue; results list with title/channel/duration.
-   - Pick → hand off to ffplay (see open design question above) at ≤480p H.264/AAC.
-4. Package as a release in this repo (like moonlight-a30): zip with `stream/ffplay`? or
-   expect moonlight bundle; README with Spruce 4.7.0 requirement.
+PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
+
+## Volume
+
+- Spruce stores level 0-20 in `/mnt/SDCARD/Saves/a30-system.json .vol` and sets
+  ALSA `amixer set 'Soft Volume Master' <raw>` (`A30.sh`). `pcm.!default` in
+  `/etc/asound.conf` = asym → `PlaybackSpeaker` (hooks) → `Playback` (plug →
+  softvol `Soft Volume Master` → PlaybackDmix → hw:sndcodec). SDL2 opens
+  "default", so a rocker step should change live playback level.
+- Rockers are handled **only** by `spruce/scripts/buttons_watchdog.sh` (the
+  player must not touch volume; an earlier version that also stepped the mixer
+  on pad X/Y made the two fight and drive it to 0 = mute).
+- One press = 1 level = ~5% raw ≈ 0.8 dB — barely audible for one or two taps;
+  hold the rocker and it repeats (0.3 s).
+- History: level was found at 0 (muted) more than once — check `.vol` and
+  `amixer sget 'Soft Volume Master'` before blaming the player.
+
+## Gotchas
+
+- **Rotation**: fb is 480x640 portrait; user view = `transpose=1` of a raw
+  `fbgrab`. Filter above.
+- **h264 only**: plain `bv*[height<=480][ext=mp4]` picks AV1 (itag 397) →
+  ffplay 3.2 FPE crash. Keep `[vcodec^=avc1]`.
+- **Our ffplay has no https** (no TLS in the build); Spruce's ffmpeg does the
+  fetching.
+- **Never put `/mnt/SDCARD/stream/libs` on `LD_LIBRARY_PATH` for yt-dlp**: it
+  shadows `libresolv.so.2` / `libnss_files.so.2` → `[Errno -5] No address
+  associated with hostname`. Only set it on the ffplay command line; player.py
+  strips LD_* for yt-dlp/ffmpeg.
+- **yt-dlp 2026.10.21** is pinned (last release with `requires_python >=3.10`;
+  the A30 has 3.10). No JS runtime needed for the visionos formats used; bellard
+  quickjs 2025-04-26 builds but its EJS solver fails (`TypeError: not a
+  function`, 191 s) — `bin/qjs` is that abandoned experiment.
+- **googlevideo 403s**: a 3-hour video's URL returned 403 to ffmpeg on the
+  device while the same video worked from Box (`yt-dlp` 2026.10.21 + ffmpeg
+  7.1); device probing of that URL turned into 403 for all requests. Also one
+  run died at start (`ffplay rc=-8 ffmpeg_rc=8`) — ffmpeg failed to open and
+  ffplay FPEs on the dead pipe. player.py now retries the start once.
+  Hypothesis: long/large files + device's ffmpeg (N-71064 static) or edge
+  behaviour — unresolved.
+- **ffplay 3.2 has no joystick support**; patched (gamepad pause/quit/seek/vol)
+  but unused now because player.py owns the pad; the patch still carries
+  `FFPLAY_NOGAMEPAD=1` guard.
+- **Pause via SIGSTOP**: `Popen.poll()` must not be taken as "exited" for a
+  stopped child (it is not, without WUNTRACED).
+- **Never `sendevent` with args** on this device (stdin-driven helper); write
+  `struct input_event` (`llHHi`, 16 bytes) to `/dev/input/eventN` from python
+  (`inject3.py` for event3 = full UI, `inject4.py` for event4 = pad only).
+- **Driving the UI over SSH**: the user prefers to press buttons himself; when
+  automation is needed, read the screen (fbgrab → transpose) before each action
+  — the idle clock screen eats the first A press, and blind navigation lands in
+  random apps. `kbdtype.py` types on the OSK (layout with ⇪/↑ at col 0).
+- Killing a `ffmpeg | ffplay` subshell leaves orphans — kill PIDs.
+- `/tmp` is writable and survives PyUI exit (yt_play.txt, cmd_to_run.sh).
+- Device SSH: `root@192.168.0.180` password only; helper
+  `~/.hermes/profiles/homelab/cache/scratch/ssh_pw.py <pw> <ip> root '<cmd>'`
+  (`SSH_DEADLINE` extends the 60 s cap). Push files via HTTP :8005 serving
+  `~/.hermes/profiles/homelab/cache/scratch/a30ship` + device curl; pull with
+  base64 (`a30shot.sh` grabs+transposes; shrink big PNGs first).
+  SSH may be off after a reboot — avoid rebooting unattended.
+
+## Files
+
+- Device app: `/mnt/SDCARD/App/YouTubeA30/{config.json,icon.png,play.sh,player.py,youtube_a30.py,recent.txt,buffering.raw}`
+  (repo copies `device/YouTubeA30/`).
+- `/mnt/SDCARD/stream/bin/ffplay` (patched 3.2.18), `libs/` (+ libXv,
+  libxcb-shape, libxcb-xfixes), `yt-dlp`, logs, test helpers (inject3/inject4,
+  kbdtype, marker.mp4, test scripts).
+- Build host Cybertron: container `mlbuild` (`podman exec mlbuild …`), ffplay
+  source `/tmp/ffmpeg-3.2.18`, patches on host
+  `~/build/moonlight-a30/src/patch_ffjoy*.py`, out `~/build/moonlight-a30/out/bin/`.
+
+## Open
+
+- Verify pause (A) and seek (L/R) and rocker volume after the A/B swap fix.
+- Buffering frame only shown while restarting; no progress bar.
+- Volume OSD during playback: not present (rockers never reach the player;
+  would need reading event3 read-only in player.py).
+- Long-video 403 (see Gotchas).
+- Idle shutdown during long playback: long_task.sh is used; untested for 40+ min.
+- Package as a release (zip + README, Spruce 4.7.0 requirement); make repo public.
+- Memory bank `homelab/miyoo-a30.md` needs refreshing (edit on Box + sync.sh).
 
 ## Repo facts
 
-- Private repo: `github.com/dirtyjobs/a30-youtube` (make public when ready).
-- Git identity used for commits: `dirtyjobs <dirtyjobs@users.noreply.github.com>`
-  (set per-commit, no global config on Cybertron); remote is SSH, `gh` auth lives on Cybertron.
-- Memory-bank sync: edit only on Box, `~/scripts/memorybanks/sync.sh`.
+- Private repo `github.com/dirtyjobs/a30-youtube`; commit identity
+  `dirtyjobs <dirtyjobs@users.noreply.github.com>` (per-commit, set on Cybertron,
+  `gh` auth lives there).
