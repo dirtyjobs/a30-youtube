@@ -58,6 +58,11 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
   restart ffmpeg for seeks).
 - If the first stream URLs fail to open, the player re-resolves them once and
   retries.
+- While a video plays, the player also guards Spruce's `a30-system.json`
+  (volume/Wi-Fi settings): Spruce's own volume save can leave that file empty
+  when the rockers are tapped very fast; the player keeps a last-good copy and
+  restores it within half a second (log: `a30-system.json empty/invalid ->
+  restored`).
 
 ## Repo layout
 

@@ -117,6 +117,14 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   set vol/wifi, os.replace. Verified: after restore, injected 115 → vol 13 /
   mixer 166, 114 → 12 / 153.
   Normal tapping and holding (0.3 s repeat) are fine.
+- **Mitigation in our code (player.py `_VolGuard`):** started in `run()`, a
+  daemon thread checks `a30-system.json` every 0.4 s, keeps the last good
+  content in `App/YouTubeA30/a30-system.good.json`, and when the file is
+  empty/unparseable (or lacks `.vol`) writes it back via a unique tmp +
+  `os.replace`; logs `a30-system.json empty/invalid -> restored (repairs=N)`.
+  Tested on device: emptying the file while the guard runs → restored within
+  1.6 s with vol 13 / wifi 1 intact. Only active during playback (player
+  process), not in the PyUI menu.
 
 ## Gotchas
 

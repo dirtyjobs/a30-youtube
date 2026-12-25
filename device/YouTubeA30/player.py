@@ -15,12 +15,14 @@ Spruce's buttons_watchdog, which sets ALSA 'Soft Volume Master' (the softvol
 control in /etc/asound.conf that every PCM plays through) and stores the level
 in a30-system.json .vol.  Doing volume here too only fought that.
 """
+import json
 import os
 import select
 import signal
 import struct
 import subprocess
 import sys
+import threading
 import time
 
 STREAM = "/mnt/SDCARD/App/YouTubeA30"
@@ -38,6 +40,8 @@ VF = ("transpose=2,scale=480:640:force_original_aspect_ratio=decrease,"
 LIB_PATH = "/mnt/SDCARD/spruce/a30/sdl2:" + STREAM + "/lib"
 
 EV_KEY, EV_ABS = 1, 3
+SYS_JSON = "/mnt/SDCARD/Saves/a30-system.json"
+GOOD_JSON = STREAM + "/a30-system.good.json"
 PY = "/mnt/SDCARD/spruce/bin/python/bin/python3.10"
 YTDLP = STREAM + "/yt-dlp"
 YDL_FORMAT = "bv*[height<=480][ext=mp4][vcodec^=avc1]+ba[ext=m4a]"
@@ -88,6 +92,73 @@ def show_buffering():
             fb.write(data)
     except Exception as e:
         log("buffer screen failed: %s" % e)
+
+
+class _VolGuard(threading.Thread):
+    """Keeps Spruce's a30-system.json valid.
+
+    Spruce's volume save (`jq ".vol=N" $SYSTEM_JSON > $SYSTEM_JSON.tmp && mv`)
+    uses one fixed tmp name and no lock; rapid rocker presses can overlap the
+    writes, leave invalid JSON, and a jq on invalid input prints nothing but
+    still exits 0 — so the mv installs a 0-byte file. Then `get_volume_level`
+    returns nothing and the rockers silently do nothing. This thread keeps the
+    last good content (also in a30-system.good.json) and puts it back within
+    ~0.4 s whenever the file goes empty or unparseable.
+    """
+
+    def __init__(self):
+        threading.Thread.__init__(self)
+        self.daemon = True
+        self.last_good = None
+        self.repairs = 0
+        self.last_repair = 0.0
+        try:
+            with open(GOOD_JSON) as f:
+                s = f.read()
+            if self._valid(s):
+                self.last_good = s.strip()
+        except OSError:
+            pass
+
+    @staticmethod
+    def _valid(s):
+        try:
+            d = json.loads(s)
+            return isinstance(d, dict) and "vol" in d
+        except Exception:
+            return False
+
+    def run(self):
+        while True:
+            time.sleep(0.4)
+            try:
+                with open(SYS_JSON) as f:
+                    cur = f.read()
+            except OSError:
+                cur = ""
+            if self._valid(cur):
+                if cur.strip() != self.last_good:
+                    self.last_good = cur.strip()
+                    try:
+                        with open(GOOD_JSON, "w") as f:
+                            f.write(self.last_good)
+                    except OSError:
+                        pass
+                continue
+            if not self.last_good:
+                continue
+            try:
+                tmp = SYS_JSON + ".guard%d" % os.getpid()
+                with open(tmp, "w") as f:
+                    f.write(self.last_good)
+                os.replace(tmp, SYS_JSON)
+                self.repairs += 1
+                now = time.monotonic()
+                if now - self.last_repair > 5.0:
+                    self.last_repair = now
+                    log("a30-system.json empty/invalid -> restored (repairs=%d)" % self.repairs)
+            except OSError as e:
+                log("guard write failed: %s" % e)
 
 
 class Player:
@@ -245,6 +316,10 @@ class Player:
 
 
 def run():
+    try:
+        _VolGuard().start()
+    except Exception as e:
+        log("vol guard not started: %s" % e)
     lines = [l.strip() for l in open(PLAY_FILE).read().splitlines()]
     if len(lines) < 2 or not lines[0] or not lines[1]:
         log("no urls in " + PLAY_FILE)
