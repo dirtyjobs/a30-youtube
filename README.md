@@ -1,25 +1,31 @@
 # YouTube for the Miyoo A30 (Spruce 4.7.0)
 
 Native Spruce YouTube app: PyUI front end (on-screen keyboard search,
-`yt-dlp ytsearch` results) + armhf **ffplay** (FFmpeg 3.2.18 on Spruce's
-SDL2 / ALSA). Search terms only, no Google login, caps at 480p H.264/AAC.
+`yt-dlp ytsearch` thumbnail results) + armhf **ffplay** (FFmpeg 3.2.18 on
+Spruce's SDL2 / ALSA). Search terms only, no Google login, caps at 480p
+H.264/AAC.
 
-**Status: working** (verified on hardware 2026-12-25): launch YouTube from the
-Apps menu, search, pick a result, the video plays full screen with sound, and
-everything is controlled from the pad.
+**Status: working** (verified on hardware): launch YouTube from the Apps menu,
+search, browse thumbnail rows, pick a result — the video plays full screen with
+sound and the pad controls everything.
 
-| Button | Action |
-|---|---|
-| A / START | pause / resume |
-| B / SELECT | exit |
-| D-pad ← / → | seek −10 s / +10 s (screen shows `Buffering…` while it reopens) |
-| Volume rockers | Spruce's `Soft Volume Master`; a level bar is drawn across the bottom for a moment |
+| Where | Button | Action |
+|---|---|---|
+| Video | A / START | pause / resume |
+| Video | B / SELECT | back to the results grid (same search, page, scroll, selected row) |
+| Video | D-pad ← / → | seek −10 s / +10 s (shows `Buffering…` while it reopens) |
+| Video | Volume rockers | Spruce's `Soft Volume Master` (1 step = 5%; hold repeats) |
+| Results | A | play the selected video / load the next page on the page row |
+| Results | B | back to the search screen |
+| Home | B | leave the app |
 
 ## Install
 
 Requires **Spruce 4.7.0 on a Miyoo A30**. No file editing, no SSH.
 
-1. Download `YouTubeA30-Spruce470-v1.0.zip` from the Releases page.
+1. Download the latest zip from
+   [Releases](https://github.com/dirtyjobs/a30-youtube/releases/latest)
+   (`YouTubeA30-Spruce470-v1.3.zip`).
 2. Extract it onto the root of the SD card → `/mnt/SDCARD/App/YouTubeA30/…`.
 3. Reboot (or leave and re-enter PyUI). **YouTube** is in the Apps menu.
 
@@ -28,8 +34,9 @@ The app is self-contained (~17 MB):
 ```
 App/YouTubeA30/
   config.json  icon.png        PyUI app entry (pyuiEntry: youtube_a30:run)
-  youtube_a30.py               search / results / handoff inside PyUI
+  youtube_a30.py               search / thumbnail grid / handoff inside PyUI
   player.py  play.sh           playback controller (runs after PyUI exits)
+  resume_ui.py                 brings the app back to the results grid after a video
   bin/ffplay                   patched FFmpeg 3.2.18 ffplay (armhf)
   lib/                         the 11 shared libs ffplay needs
   yt-dlp                       2026.10.21 (last release for Python 3.10)
@@ -38,43 +45,45 @@ App/YouTubeA30/
 
 It uses Spruce's own `spruce/bin/ffmpeg`, `spruce/bin/python/bin/python3.10`,
 SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
-(`Soft Volume Master`).
+(`Soft Volume Master`). At runtime it also creates `thumbs/` (thumbnail cache),
+`a30-system.good.json` and some `*.log` files inside the same folder.
 
 ## How it works
 
 - PyUI app resolves `ytsearch12:<terms>` with yt-dlp (`--flat-playlist -J`).
-- Results are shown as 4 rows of thumbnail + title (thumb 160×90 from
-  `i.ytimg.com/.../mqdefault.jpg`, title up to 2 lines, channel · duration under
-  it). Thumbnails download in the background as you scroll (placeholders first)
-  and are cached in `App/YouTubeA30/thumbs/<id>.jpg`. The last row of the list
-  is `>> More results (page N)` — it re-queries `ytsearch(N*12)` and appends
-  the next 12 entries.
-- Picking a result resolves `bv*[height<=480][ext=mp4][vcodec^=avc1]+ba[ext=m4a]`
-  to two URLs, writes them to `/tmp/yt_play.txt` and asks Spruce for a handoff
-  through `/tmp/cmd_to_run.sh`.
+- Results are 4 rows of thumbnail + text (thumb 160×90 from
+  `i.ytimg.com/.../mqdefault.jpg`, title up to 2 lines, channel · duration
+  under it). Thumbnails download in the background as you scroll (placeholders
+  first) and are cached in `App/YouTubeA30/thumbs/<id>.jpg`. The last row is
+  `>> More results (page N)` — it re-queries `ytsearch(N*12)` and appends the
+  next 12 entries (each page costs a bit more, the list is re-fetched).
+- Picking a result saves the grid state (`/tmp/yt_resume.json`) and resolves
+  `bv*[height<=480][ext=mp4][vcodec^=avc1]+ba[ext=m4a]` to two URLs, written to
+  `/tmp/yt_play.txt`, and asks Spruce for a handoff through `/tmp/cmd_to_run.sh`.
 - `player.py` runs Spruce's static `ffmpeg` to mux both URLs into MPEG-TS on a
   pipe → `bin/ffplay` renders it (rotate + scale to the 480×640 panel),
-  `FFPLAY_NOGAMEPAD=1` so the controller belongs to `player.py` (it needs to
-  restart ffmpeg for seeks).
-- If the first stream URLs fail to open, the player re-resolves them once and
-  retries.
-- Leaving a video (B, or the stream ending) returns to the same results grid:
-  the player starts `resume_ui.py` detached, which presses A once PyUI's Apps
-  menu is back (YouTube is still the selected app) and `youtube_a30.run()`
-  reopens the grid saved in `/tmp/yt_resume.json` — same search, page, scroll
-  and selection, thumbnails straight from the cache.
-- While a video plays, the player also guards Spruce's `a30-system.json`
-  (volume/Wi-Fi settings): Spruce's own volume save can leave that file empty
-  when the rockers are tapped very fast; the player keeps a last-good copy and
-  restores it within half a second (log: `a30-system.json empty/invalid ->
-  restored`).
+  `FFPLAY_NOGAMEPAD=1` so the controller belongs to `player.py` (it restarts
+  ffmpeg for seeks). If the first stream URLs fail to open, it re-resolves once
+  and retries.
+- When playback ends (B, or the stream ending), the player starts `resume_ui.py`
+  detached: PyUI restarts on the Apps menu with YouTube still selected, the
+  helper presses A once the menu is up, and `youtube_a30.run()` reopens the
+  saved grid — same search, page, scroll and selected row, thumbnails straight
+  from the cache.
+- While a video plays, a small guard thread keeps Spruce's `a30-system.json`
+  valid (volume/Wi-Fi settings): Spruce's own volume save can leave that file
+  empty when the rockers are tapped very fast; the guard restores its last good
+  copy within half a second (log: `a30-system.json empty/invalid -> restored`).
 
 ## Repo layout
 
-- `device/YouTubeA30/` — the app sources (`youtube_a30.py`, `player.py`, `play.sh`, assets)
-- `patches/` — ffplay patches (gamepad support, `FFPLAY_NOGAMEPAD`) and device test helpers
-- `dist/` — release zip
+- `device/YouTubeA30/` — the app sources (`youtube_a30.py`, `player.py`,
+  `resume_ui.py`, `play.sh`, assets)
+- `patches/` — ffplay patches (gamepad support, `FFPLAY_NOGAMEPAD`) and device
+  test helpers
 - `HANDOFF.md` — design notes, verified behaviour, gotchas (start here)
+- Release zips (with the `bin/ffplay`, `lib/`, `yt-dlp` binaries) live on the
+  Releases page, not in the git tree.
 
 ## Credits
 
