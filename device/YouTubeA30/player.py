@@ -27,7 +27,7 @@ import time
 
 STREAM = "/mnt/SDCARD/App/YouTubeA30"
 FFMPEG = "/mnt/SDCARD/spruce/bin/ffmpeg"
-FFPLAY = STREAM + "/bin/ffplay"
+FFPLAY = STREAM + "/bin/ytcedar"   # Cedar VE decode + fb0/ALSA (lifted from MiniFin-a30; ffplay was the CPU fallback)
 PLAY_FILE = "/tmp/yt_play.txt"
 BUFFER_RAW = STREAM + "/buffering.raw"
 LONG_TASK = "/mnt/SDCARD/spruce/scripts/long_task.sh"
@@ -35,8 +35,6 @@ LOG = STREAM + "/youtube.log"
 MUX_LOG = STREAM + "/ytmux.log"
 FF_LOG = STREAM + "/ffplay.log"
 PAD = "/dev/input/event4"
-VF = ("transpose=2,scale=480:640:force_original_aspect_ratio=decrease,"
-      "pad=480:640:(ow-iw)/2:(oh-ih)/2")
 LIB_PATH = "/mnt/SDCARD/spruce/a30/sdl2:" + STREAM + "/lib"
 
 EV_KEY, EV_ABS = 1, 3
@@ -223,7 +221,7 @@ class Player:
         env2["FFPLAY_NOGAMEPAD"] = "1"
         self.plog = open(FF_LOG, "a")
         self.ffplay = subprocess.Popen(
-            [FFPLAY, "-fs", "-loglevel", "error", "-vf", VF, "-"],
+            [FFPLAY],
             stdin=self.ffmpeg.stdout, stdout=subprocess.DEVNULL,
             stderr=self.plog, env=env2, cwd=STREAM)
         self.ffmpeg.stdout.close()       # ffmpeg sees SIGPIPE if ffplay exits

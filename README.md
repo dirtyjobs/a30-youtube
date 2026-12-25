@@ -1,9 +1,10 @@
 # YouTube for the Miyoo A30 (Spruce 4.7.0)
 
 Native Spruce YouTube app: PyUI front end (on-screen keyboard search,
-`yt-dlp ytsearch` thumbnail results) + armhf **ffplay** (FFmpeg 3.2.18 on
-Spruce's SDL2 / ALSA). Search terms only, no Google login, caps at 480p
-H.264/AAC.
+`yt-dlp ytsearch` thumbnail results) + **Cedar VE hardware H.264 decoding** on
+the A30's Allwinner video engine (`ytcedar`, lifted from Zandengoff's
+MiniFin-a30 port, SDL2/ALSA audio, direct `/dev/fb0` rotation). Search terms
+only, no Google login, caps at 480p H.264/AAC.
 
 **Status: working** (verified on hardware): launch YouTube from the Apps menu,
 search, browse thumbnail rows, pick a result — the video plays full screen with
@@ -37,8 +38,9 @@ App/YouTubeA30/
   youtube_a30.py               search / thumbnail grid / handoff inside PyUI
   player.py  play.sh           playback controller (runs after PyUI exits)
   resume_ui.py                 brings the app back to the results grid after a video
-  bin/ffplay                   patched FFmpeg 3.2.18 ffplay (armhf)
-  lib/                         the 11 shared libs ffplay needs
+  bin/ytcedar                  Cedar VE player (hardware H.264 decode, fb0 + ALSA)
+  lib/                         shared libs: X/xcb, CedarX (libvdecoder, libVE,
+                               libvideoengine, libawh264)
   yt-dlp                       2026.10.21 (last release for Python 3.10)
   buffering.raw                "Buffering…" frame
 ```
@@ -61,10 +63,12 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
   `bv*[height<=480][ext=mp4][vcodec^=avc1]+ba[ext=m4a]` to two URLs, written to
   `/tmp/yt_play.txt`, and asks Spruce for a handoff through `/tmp/cmd_to_run.sh`.
 - `player.py` runs Spruce's static `ffmpeg` to mux both URLs into MPEG-TS on a
-  pipe → `bin/ffplay` renders it (rotate + scale to the 480×640 panel),
-  `FFPLAY_NOGAMEPAD=1` so the controller belongs to `player.py` (it restarts
-  ffmpeg for seeks). If the first stream URLs fail to open, it re-resolves once
-  and retries.
+  pipe → `bin/ytcedar` demuxes it, decodes H.264 on the Cedar VE, scales/rotates
+  onto `/dev/fb0` and plays AAC through SDL2/ALSA. `player.py` owns the pad
+  (pause = SIGSTOP, seek = restart ffmpeg/ytcedar at the new offset, quit =
+  SIGTERM). If the first stream URLs fail to open, it re-resolves once and
+  retries. CPU on an 854×480 video: ~64% of one core with ytcedar vs ~162% with
+  the old software ffplay path.
 - When playback ends (B, or the stream ending), the player starts `resume_ui.py`
   detached: PyUI restarts on the Apps menu with YouTube still selected, the
   helper presses A once the menu is up, and `youtube_a30.run()` reopens the
@@ -87,6 +91,10 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
 
 ## Credits
 
-Related: https://github.com/dirtyjobs/moonlight-a30 (armhf build toolchain and
-lib bundle reused for ffplay). Spruce is open source at
-https://github.com/spruceUI/spruceOS.
+- Cedar VE decode, `/dev/fb0` display and SDL audio backends are lifted from
+  **Zandengoff's MiniFin-a30 port** (https://github.com/Zandengoff/MiniFin-a30,
+  GPL-2.0-or-later) — see `ytcedar/README.md` for the exact provenance and the
+  Allwinner CedarX vendor libraries.
+- Related: https://github.com/dirtyjobs/moonlight-a30 (armhf build container
+  reused for the player builds). Spruce is open source at
+  https://github.com/spruceUI/spruceOS.

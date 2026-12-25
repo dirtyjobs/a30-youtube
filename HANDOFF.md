@@ -49,6 +49,21 @@ packaging patterns).
 
 ## player.py (the playback controller)
 
+**Decoder (since v1.4):** the audio/video child is `bin/ytcedar` (sources in
+`ytcedar/`, lifted from Zandengoff's MiniFin-a30 port, GPL-2.0-or-later):
+Cedar VE hardware H.264 decode through `/dev/cedar_dev` (CedarX libvdecoder/
+libVE/libvideoengine/libawh264 in `lib/`), CPU compose + 90° CCW rotation to
+`/dev/fb0`, AAC via libavcodec 3.2 + swresample → SDL2 ALSA queue (~100 ms),
+wall-clock video pacing; no pad handling (player.py still owns the pad:
+SIGSTOP pause, SIGTERM = graceful stop for seek/quit restarts). It reads the
+same MPEG-TS pipe from Spruce's ffmpeg that ffplay used. `bin/ffplay` (the
+FFmpeg 3.2.18 build) is still on the device as a reference fallback but is no
+longer referenced by player.py. Measured on the same 854×480 video: ffplay
+software ≈162% CPU of one core (video only) vs ytcedar ≈64% (video+audio).
+ytcedar's stderr lands in `ffplay.log` (log prefix `minifin-player ...`).
+Cedar note: YouTube H.264 has no AUD NALs, so `cedar_send` submits each packet
+directly instead of splitting on AUD.
+
 `play.sh` just execs `/mnt/SDCARD/App/YouTubeA30/player.py`. It owns the pad
 (`/dev/input/event4`) and runs `ffmpeg` (Spruce static build, gnutls) muxing the
 two URLs to MPEG-TS on a pipe → our `ffplay` reads stdin with the rotation filter
