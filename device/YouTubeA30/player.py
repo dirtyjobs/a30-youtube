@@ -90,109 +90,6 @@ def show_buffering():
         log("buffer screen failed: %s" % e)
 
 
-# ---- volume OSD (rockers are handled by Spruce's buttons_watchdog; we just
-# mirror the level on screen by freezing the video for a moment and painting a
-# bar over the framebuffer, like PyUI's own volume bar).
-FB = "/dev/fb0"
-FB_W, FB_H = 480, 640
-FB_BYTES = FB_W * FB_H * 4
-MIXER = "Soft Volume Master"
-EV3 = "/dev/input/event3"
-VOLUP, VOLDOWN = 115, 114
-OSD_X0, OSD_X1 = 396, 444
-OSD_Y0, OSD_Y1 = 36, 604
-BAR_X0, BAR_X1 = 402, 438
-
-
-def volume_pct():
-    try:
-        out = subprocess.run(["/usr/bin/amixer", "sget", MIXER],
-                             capture_output=True, text=True, timeout=4).stdout
-    except Exception:
-        return -1
-    pct = -1
-    for line in out.splitlines():
-        if "Front Left" in line or "Front Right" in line:
-            i = line.find("[")
-            j = line.find("%]", i)
-            if i >= 0 and j > i:
-                try:
-                    v = int(line[i + 1:j])
-                except ValueError:
-                    continue
-                pct = v if pct < 0 else max(pct, v)
-    return pct
-
-
-def draw_volume_osd(pct):
-    """Bar in user coords: bottom strip, filled left->right.
-    fb memory is 480 wide x 640 tall (rows x cols); user_col = 639 - row."""
-    try:
-        with open(FB, "r+b") as fb:
-            img = bytearray(fb.read(FB_BYTES))
-            if len(img) != FB_BYTES:
-                return
-            gray = struct.pack("<I", 0xFF303030) * (OSD_X1 - OSD_X0)
-            for r in range(OSD_Y0, OSD_Y1):
-                off = (r * FB_W + OSD_X0) * 4
-                img[off:off + len(gray)] = gray
-            if pct > 0:
-                fill = int((OSD_Y1 - OSD_Y0 - 16) * min(pct, 100) / 100.0)
-                if fill > 0:
-                    bar = struct.pack("<I", 0xFFFFFFFF) * (BAR_X1 - BAR_X0)
-                    for r in range(OSD_Y1 - 8 - fill, OSD_Y1 - 8):
-                        off = (r * FB_W + BAR_X0) * 4
-                        img[off:off + len(bar)] = bar
-            fb.seek(0)
-            fb.write(img)
-    except Exception as e:
-        log("osd failed: %s" % e)
-
-
-def drain_rocker(fd):
-    """True if the fd had a volume rocker press (key down or auto-repeat)."""
-    found = False
-    evsize = struct.calcsize("llHHi")
-    while True:
-        try:
-            raw = os.read(fd, evsize * 32)
-        except (BlockingIOError, OSError):
-            break
-        if not raw:
-            break
-        for i in range(0, len(raw) - evsize + 1, evsize):
-            _, _, etype, code, value = struct.unpack("llHHi", raw[i:i + evsize])
-            if etype == EV_KEY and code in (VOLUP, VOLDOWN) and value in (1, 2):
-                found = True
-    return found
-
-
-def show_volume_osd(player, ev3):
-    """Freeze the picture, draw the bar, resume when the key goes quiet."""
-    if ev3 is None or not player.alive() or player.paused:
-        return
-    pid = player.ffplay.pid
-    try:
-        os.kill(pid, signal.SIGSTOP)
-    except OSError:
-        return
-    try:
-        time.sleep(0.24)
-        draw_volume_osd(volume_pct())
-        hold_until = time.monotonic() + 0.8
-        while time.monotonic() < hold_until:
-            r, _, _ = select.select([ev3], [], [], 0.2)
-            if r and drain_rocker(ev3):
-                time.sleep(0.12)
-                draw_volume_osd(volume_pct())
-                hold_until = time.monotonic() + 0.8
-    finally:
-        try:
-            os.kill(pid, signal.SIGCONT)
-        except OSError:
-            pass
-
-
 class Player:
     def __init__(self, vurl, aurl):
         self.vurl, self.aurl = vurl, aurl
@@ -383,10 +280,6 @@ def run():
             pass
         return 1
     pad = open(PAD, "rb", buffering=0)
-    try:
-        ev3 = os.open(EV3, os.O_RDONLY | os.O_NONBLOCK)
-    except OSError:
-        ev3 = None
     evsize = struct.calcsize("llHHi")
 
     def on_term(signum, frame):
@@ -405,16 +298,9 @@ def run():
             if not player.audio_logged and player.t0 and time.monotonic() - player.t0 > 8.0:
                 player.log_audio()
                 player.audio_logged = True
-            wfds = [pad] + ([ev3] if ev3 is not None else [])
-            r, _, _ = select.select(wfds, [], [], 0.25)
+            r, _, _ = select.select([pad], [], [], 0.25)
             if not r:
                 continue
-            if ev3 is not None and ev3 in r:
-                if drain_rocker(ev3):
-                    show_volume_osd(player, ev3)
-                r = [f for f in r if f != ev3]
-                if not r:
-                    continue
             raw = pad.read(evsize)
             if not raw or len(raw) < evsize:
                 continue

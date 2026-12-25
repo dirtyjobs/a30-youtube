@@ -1,13 +1,15 @@
 """YouTube for the Miyoo A30 (Spruce 4.7.0) - runs inside PyUI via pyuiEntry.
 
 Search terms only (PyUI's own on-screen keyboard) -> yt-dlp ytsearch list ->
-pick a result -> resolve h264<=480p + m4a URLs -> write /tmp/yt_play.txt and
-hand off to play.sh through /tmp/cmd_to_run.sh, then exit PyUI so the player
-gets the screen and the sound device.
+thumbnail result rows (thumb left, text right, 4 visible, thumbs load in as
+you scroll) -> pick a result -> resolve h264<=480p + m4a URLs -> write
+/tmp/yt_play.txt and hand off to play.sh through /tmp/cmd_to_run.sh, then exit
+PyUI so the player gets the screen and the sound device.
 """
 
 import json
 import os
+import queue
 import subprocess
 import threading
 import time
@@ -19,6 +21,7 @@ from display.display import Display
 from display.font_purpose import FontPurpose
 from display.on_screen_keyboard import OnScreenKeyboard
 from display.render_mode import RenderMode
+from display.resize_type import ResizeType
 from themes.theme import Theme
 
 PY = "/mnt/SDCARD/spruce/bin/python/bin/python3.10"
@@ -29,13 +32,23 @@ LOG_FILE = APP_DIR + "/youtube-ui.log"
 PLAY_FILE = "/tmp/yt_play.txt"
 CMD_FILE = "/tmp/cmd_to_run.sh"
 PLAY_SCRIPT = APP_DIR + "/play.sh"
+THUMB_DIR = APP_DIR + "/thumbs"
+CURL = "/mnt/SDCARD/spruce/bin/curl"
+THUMB_URL = "https://i.ytimg.com/vi/%s/mqdefault.jpg"
 
 # h264 only (the A33 has no AV1 decoder), <=480p video + m4a audio
 FORMAT = "bv*[height<=480][ext=mp4][vcodec^=avc1]+ba[ext=m4a]"
 RESULTS = 12
 MAX_RECENT = 5
-SEARCH_TIMEOUT = 120
+SEARCH_TIMEOUT = 180
 RESOLVE_TIMEOUT = 240
+
+# result-row geometry (640x480 panel: 4 rows of thumb+text)
+ROW_H = 96
+THUMB_W = 160
+THUMB_H = 90
+THUMB_X = 6
+TEXT_X = THUMB_X + THUMB_W + 10
 
 
 def _clean(text):
@@ -59,7 +72,7 @@ def _log(msg):
 
 
 def _env():
-    """Minimal environment for yt-dlp: no PyUI LD_LIBRARY_PATH / LD_PRELOAD."""
+    """Minimal environment for yt-dlp/curl: no PyUI LD_LIBRARY_PATH / LD_PRELOAD."""
     env = {
         "PATH": os.environ.get("PATH", "/mnt/SDCARD/spruce/bin:/usr/bin:/bin"),
         "HOME": "/tmp",
@@ -105,6 +118,66 @@ def _save_recent(term):
         pass
 
 
+class _Thumbs:
+    """Background thumbnail downloader (i.ytimg.com mqdefault, cached on the card)."""
+
+    def __init__(self):
+        self.q = queue.Queue()
+        self.lock = threading.Lock()
+        self.queued = set()
+        self.failed = set()
+        try:
+            os.makedirs(THUMB_DIR)
+        except OSError:
+            pass
+        t = threading.Thread(target=self._run)
+        t.daemon = True
+        t.start()
+
+    def path(self, vid):
+        return os.path.join(THUMB_DIR, vid + ".jpg")
+
+    def has(self, vid):
+        try:
+            return os.path.getsize(self.path(vid)) > 500
+        except OSError:
+            return False
+
+    def want(self, vid):
+        if not vid or vid in self.failed:
+            return
+        if self.has(vid):
+            return
+        with self.lock:
+            if vid in self.queued:
+                return
+            self.queued.add(vid)
+        self.q.put(vid)
+
+    def _run(self):
+        while True:
+            vid = self.q.get()
+            ok = False
+            tmp = self.path(vid) + ".part"
+            try:
+                r = subprocess.run([CURL, "-s", "--max-time", "8", "-o", tmp, THUMB_URL % vid],
+                                   capture_output=True, timeout=15, env=_env())
+                if r.returncode == 0 and os.path.getsize(tmp) > 500:
+                    os.replace(tmp, self.path(vid))
+                    ok = True
+            except Exception:
+                pass
+            if not ok:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            with self.lock:
+                self.queued.discard(vid)
+                if not ok:
+                    self.failed.add(vid)
+
+
 class _Ui:
     def __init__(self):
         dev = Device.get_device()
@@ -115,6 +188,51 @@ class _Ui:
         self.row_h = Display.get_line_height(FontPurpose.LIST) + 8
         self.usable = self.h - self.top - self.bottom
         self.visible = max(1, self.usable // self.row_h)
+        self.rows_visible = max(1, self.usable // ROW_H)
+
+    def text_w(self, text, purpose):
+        try:
+            return Display.get_text_width_from_glyphs(purpose, text)
+        except Exception:
+            return len(text) * 10
+
+    def fit(self, text, width, purpose=None):
+        purpose = purpose or FontPurpose.LIST
+        text = _clean(text)
+        try:
+            if self.text_w(text, purpose) <= width:
+                return text
+            lo, hi = 0, len(text)
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if self.text_w(text[:mid] + "…", purpose) <= width:
+                    lo = mid
+                else:
+                    hi = mid - 1
+            return (text[:lo].rstrip() + "…") if lo else "…"
+        except Exception:
+            return text[:38] + ("…" if len(text) > 38 else "")
+
+    def wrap(self, text, width, purpose=None, max_lines=2):
+        purpose = purpose or FontPurpose.LIST
+        text = _clean(text)
+        if max_lines <= 1:
+            return [self.fit(text, width, purpose)]
+        words = text.split()
+        lines, cur, i = [], "", 0
+        while i < len(words):
+            t = (cur + " " + words[i]).strip()
+            if not cur or self.text_w(t, purpose) <= width:
+                cur, i = t, i + 1
+            else:
+                lines.append(cur)
+                cur = ""
+                if len(lines) >= max_lines - 1:
+                    break
+        if len(lines) < max_lines and (cur or i < len(words)):
+            rest = (cur + " " + " ".join(words[i:])).strip()
+            lines.append(self.fit(rest, width, purpose))
+        return lines[:max_lines] or [""]
 
     def cut(self, text, prefix=""):
         text = _clean(text)
@@ -169,16 +287,96 @@ class _Ui:
                                 render_mode=RenderMode.BOTTOM_CENTER_ALIGNED)
         Display.present()
 
-    def scroll(self, sel, top_idx):
+    def grid_screen(self, title, rows, sel, top_idx, footer="", thumbs=None):
+        """Result rows: thumbnail left, title (+channel/duration) right."""
+        Display.clear(title)
+        y0 = self.top + 2
+        last = min(len(rows), top_idx + self.rows_visible)
+        tx = TEXT_X
+        tw = self.w - tx - 8
+        lh_list = Display.get_line_height(FontPurpose.LIST)
+        lh_msg = Display.get_line_height(FontPurpose.MESSAGE)
+        for i in range(top_idx, last):
+            item = rows[i]
+            y = y0 + (i - top_idx) * ROW_H
+            selected = (i == sel)
+            tcol = (Theme.text_color_selected(FontPurpose.LIST) if selected
+                    else Theme.text_color(FontPurpose.LIST))
+            scol = Theme.text_color(FontPurpose.MESSAGE)
+            if selected:
+                try:
+                    Display.render_box(tcol, 2, y, self.w - 4, 2)
+                    Display.render_box(tcol, 2, y + ROW_H - 3, self.w - 4, 2)
+                    Display.render_box(tcol, 2, y, 2, ROW_H - 1)
+                    Display.render_box(tcol, self.w - 4, y, 2, ROW_H - 1)
+                except Exception:
+                    pass
+            vid = item.get("id")
+            if vid:
+                drew = 0
+                if thumbs is not None and thumbs.has(vid):
+                    try:
+                        drew, _ = Display.render_image(thumbs.path(vid), THUMB_X, y + 3,
+                                                       target_width=THUMB_W,
+                                                       target_height=THUMB_H,
+                                                       resize_type=ResizeType.ZOOM)
+                    except Exception:
+                        drew = 0
+                if not drew:
+                    try:
+                        Display.render_box((48, 48, 48), THUMB_X, y + 3, THUMB_W, THUMB_H)
+                        Display.render_text(
+                            text=self.fit(item.get("title", ""), THUMB_W - 12, FontPurpose.MESSAGE),
+                            x=THUMB_X + 6, y=y + 3 + THUMB_H // 2, color=scol,
+                            purpose=FontPurpose.MESSAGE,
+                            render_mode=RenderMode.MIDDLE_LEFT_ALIGNED)
+                    except Exception:
+                        pass
+                ty = y + 4
+                for ln in self.wrap(item.get("title", ""), tw, FontPurpose.LIST, 2):
+                    try:
+                        Display.render_text(text=ln, x=tx, y=ty, color=tcol,
+                                            purpose=FontPurpose.LIST,
+                                            render_mode=RenderMode.TOP_LEFT_ALIGNED)
+                    except Exception:
+                        pass
+                    ty += lh_list
+                sub = " · ".join(x for x in (item.get("channel"), item.get("duration")) if x)
+                if sub:
+                    sy = max(ty + 2, y + ROW_H - 4 - lh_msg)
+                    try:
+                        Display.render_text(text=self.fit(sub, tw, FontPurpose.MESSAGE),
+                                            x=tx, y=sy, color=scol,
+                                            purpose=FontPurpose.MESSAGE,
+                                            render_mode=RenderMode.TOP_LEFT_ALIGNED)
+                    except Exception:
+                        pass
+            else:
+                try:
+                    Display.render_text(text=">> More results (page %d)" % item.get("page", 2),
+                                        x=self.w // 2, y=y + ROW_H // 2,
+                                        color=tcol, purpose=FontPurpose.LIST,
+                                        render_mode=RenderMode.MIDDLE_CENTER_ALIGNED)
+                except Exception:
+                    pass
+        if footer:
+            Display.render_text(text=footer, x=self.w // 2, y=self.h - self.bottom - 2,
+                                color=Theme.text_color(FontPurpose.MESSAGE),
+                                purpose=FontPurpose.MESSAGE,
+                                render_mode=RenderMode.BOTTOM_CENTER_ALIGNED)
+        Display.present()
+
+    def scroll(self, sel, top_idx, visible=None):
+        visible = visible or self.visible
         if sel < top_idx:
             top_idx = sel
-        elif sel >= top_idx + self.visible:
-            top_idx = sel - self.visible + 1
-        return top_idx
+        elif sel >= top_idx + visible:
+            top_idx = sel - visible + 1
+        return max(0, top_idx)
 
 
-def _search(query):
-    p = _ytdlp(["--flat-playlist", "-J", "ytsearch%d:%s" % (RESULTS, query)], SEARCH_TIMEOUT)
+def _search(query, count=RESULTS):
+    p = _ytdlp(["--flat-playlist", "-J", "ytsearch%d:%s" % (count, query)], SEARCH_TIMEOUT)
     data = json.loads(p.stdout or "{}")
     out = []
     for e in data.get("entries") or []:
@@ -191,6 +389,12 @@ def _search(query):
             "duration": _fmt_duration(e.get("duration")),
         })
     return out
+
+
+def _search_page(term, page):
+    """Rows (page-1)*RESULTS .. page*RESULTS-1 of the ytsearch list."""
+    all_rows = _search(term, count=page * RESULTS)
+    return all_rows[(page - 1) * RESULTS: page * RESULTS]
 
 
 def _resolve(vid):
@@ -247,15 +451,17 @@ def _busy(ui, title, line, sub, fn):
 def run(**kwargs):
     _log("open")
     ui = _Ui()
-    dev = None
+    thumbs = _Thumbs()
     while True:
         # ---- home: Search... + recent terms
         recent = _load_recent()
         rows = ["Search..."] + recent
         sel, top_idx = 0, 0
+        term = None
         while True:
             ui.list_screen("YouTube", rows, sel, top_idx, footer="A: select   B: exit")
             if not Controller.get_input():
+                time.sleep(0.03)
                 continue
             inp = Controller.last_input()
             if inp == ControllerInput.B:
@@ -276,8 +482,6 @@ def run(**kwargs):
                 _save_recent(term)
                 break
             top_idx = ui.scroll(sel, top_idx)
-        else:
-            continue
         if not term:
             continue
 
@@ -296,26 +500,67 @@ def run(**kwargs):
             time.sleep(2.5)
             continue
 
-        # ---- results list
-        labels = [("%s  %s" % (r["title"], ("(%s)" % r["duration"]) if r["duration"] else "")).strip()
-                  for r in results]
+        # ---- thumbnail rows: results + "More results (page N)" entry
+        page = 1
         sel, top_idx = 0, 0
         back_to_search = False
+        state = None
         while not back_to_search:
-            r = results[sel]
-            footer = "  ".join(x for x in (r["channel"], r["duration"]) if x) or "A: play   B: back"
-            ui.list_screen(ui.cut("Results: " + term), labels, sel, top_idx, footer=footer)
+            rows = list(results) + [{"page": page + 1}]
+            if sel >= len(rows):
+                sel = len(rows) - 1
+            top_idx = ui.scroll(sel, top_idx, ui.rows_visible)
+            need = []
+            last = min(len(rows), top_idx + ui.rows_visible + 2)
+            for i in range(top_idx, last):
+                vid = rows[i].get("id")
+                if vid:
+                    need.append(vid)
+                    thumbs.want(vid)
+            snapshot = (sel, top_idx, page, len(results), tuple(thumbs.has(v) for v in need))
+            if snapshot != state:
+                ui.grid_screen(ui.cut("Results: " + term), rows, sel, top_idx,
+                               footer="A: play   B: back", thumbs=thumbs)
+                state = snapshot
             if not Controller.get_input():
+                time.sleep(0.04)
                 continue
             inp = Controller.last_input()
             if inp == ControllerInput.B:
                 back_to_search = True
+                try:
+                    Display.clear_image_cache()
+                except Exception:
+                    pass
             elif inp == ControllerInput.DPAD_UP:
-                sel = len(results) - 1 if sel <= 0 else sel - 1
+                sel = len(rows) - 1 if sel <= 0 else sel - 1
             elif inp == ControllerInput.DPAD_DOWN:
-                sel = 0 if sel >= len(results) - 1 else sel + 1
+                sel = 0 if sel >= len(rows) - 1 else sel + 1
             elif inp == ControllerInput.A:
-                r = results[sel]
+                item = rows[sel]
+                if item.get("page"):
+                    nxt = item["page"]
+                    ui.message("YouTube", "Loading page %d" % nxt, ui.cut(term))
+                    _log("page %d of %r" % (nxt, term))
+                    try:
+                        more = _busy(ui, "YouTube", "Loading page %d" % nxt, ui.cut(term),
+                                     lambda: _search_page(term, nxt))
+                    except Exception as e:
+                        _log("page %d failed: %s" % (nxt, e))
+                        ui.message("YouTube", "Could not load page", ui.cut(str(e)))
+                        time.sleep(2.5)
+                        continue
+                    if not more:
+                        ui.message("YouTube", "No more results", ui.cut(term))
+                        time.sleep(2.0)
+                        continue
+                    results = results + more
+                    page = nxt
+                    sel = len(results) - len(more)
+                    top_idx = ui.scroll(sel, top_idx, ui.rows_visible)
+                    state = None
+                    continue
+                r = item
                 ui.message("YouTube", "Starting...", ui.cut(r["title"]))
                 _log("resolve %s" % r["id"])
                 try:
@@ -325,9 +570,9 @@ def run(**kwargs):
                     _log("resolve failed: %s" % e)
                     ui.message("YouTube", "Could not get video", ui.cut(str(e)))
                     time.sleep(3)
+                    state = None
                     continue
                 _hand_off(r["title"], v, a, r["id"])
                 ui.message("YouTube", "Opening...", ui.cut(r["title"]))
                 time.sleep(0.4)
                 _exit_pyui()
-            top_idx = ui.scroll(sel, top_idx)
