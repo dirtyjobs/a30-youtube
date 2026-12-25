@@ -23,7 +23,7 @@ import subprocess
 import sys
 import time
 
-STREAM = "/mnt/SDCARD/stream"
+STREAM = "/mnt/SDCARD/App/YouTubeA30"
 FFMPEG = "/mnt/SDCARD/spruce/bin/ffmpeg"
 FFPLAY = STREAM + "/bin/ffplay"
 PLAY_FILE = "/tmp/yt_play.txt"
@@ -35,7 +35,7 @@ FF_LOG = STREAM + "/ffplay.log"
 PAD = "/dev/input/event4"
 VF = ("transpose=2,scale=480:640:force_original_aspect_ratio=decrease,"
       "pad=480:640:(ow-iw)/2:(oh-ih)/2")
-LIB_PATH = "/mnt/SDCARD/spruce/a30/sdl2:/mnt/SDCARD/stream/libs"
+LIB_PATH = "/mnt/SDCARD/spruce/a30/sdl2:" + STREAM + "/lib"
 
 EV_KEY, EV_ABS = 1, 3
 PY = "/mnt/SDCARD/spruce/bin/python/bin/python3.10"

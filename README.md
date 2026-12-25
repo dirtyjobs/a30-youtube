@@ -1,26 +1,67 @@
 # YouTube for the Miyoo A30 (Spruce 4.7.0)
 
 Native Spruce YouTube app: PyUI front end (on-screen keyboard search,
-`yt-dlp ytsearch` results) + armhf **ffplay** (FFmpeg 3.2.18 for Spruce's Mali
+`yt-dlp ytsearch` results) + armhf **ffplay** (FFmpeg 3.2.18 on Spruce's
 SDL2 / ALSA). Search terms only, no Google login, caps at 480p H.264/AAC.
 
-Status: working on the device (2026-12-25) — launch from the Apps menu, search,
-pick a result, video plays full screen with sound; B returns to the menu.
+**Status: working** (verified on hardware 2026-12-25): launch YouTube from the
+Apps menu, search, pick a result, the video plays full screen with sound, and
+everything is controlled from the pad.
 
-Pieces:
-- `device/YouTubeA30/` — the Spruce app (`config.json`, `youtube_a30.py`,
-  `play.sh`, `icon.png`). Runs inside PyUI (`pyuiEntry`) and hands the chosen
-  video to `play.sh` through `/tmp/cmd_to_run.sh`.
-- `patches/ffplay-gamepad.py` — adds gamepad control (A pause, B quit, X/Y
-  volume, D-pad/L1/R1 seek) to FFmpeg 3.2.18's ffplay; needed because the A30
-  has no keyboard and stock ffplay ignores joysticks.
-- `/mnt/SDCARD/stream/bin/ffplay` — patched FFmpeg 3.2.18 ffplay.
-- `/mnt/SDCARD/stream/yt-dlp` — yt-dlp **2026.10.21** (last release supporting
-  the device's Python 3.10).
-- Spruce's own static `ffmpeg` muxes the resolved video + audio URLs to
-  MPEG-TS on stdout; ffplay renders it from stdin with the rotation filter.
+| Button | Action |
+|---|---|
+| A / START | pause / resume |
+| B / SELECT | exit |
+| D-pad ← / → | seek −10 s / +10 s (screen shows `Buffering…` while it reopens) |
+| Volume rockers | Spruce's `Soft Volume Master`; a level bar is drawn across the bottom for a moment |
 
-See `HANDOFF.md` for the design, verified behaviour and the gotchas.
+## Install
 
-Related: https://github.com/dirtyjobs/moonlight-a30 (the armhf build toolchain
-and device packaging this project reuses).
+Requires **Spruce 4.7.0 on a Miyoo A30**. No file editing, no SSH.
+
+1. Download `YouTubeA30-Spruce470-v1.0.zip` from the Releases page.
+2. Extract it onto the root of the SD card → `/mnt/SDCARD/App/YouTubeA30/…`.
+3. Reboot (or leave and re-enter PyUI). **YouTube** is in the Apps menu.
+
+The app is self-contained (~17 MB):
+
+```
+App/YouTubeA30/
+  config.json  icon.png        PyUI app entry (pyuiEntry: youtube_a30:run)
+  youtube_a30.py               search / results / handoff inside PyUI
+  player.py  play.sh           playback controller (runs after PyUI exits)
+  bin/ffplay                   patched FFmpeg 3.2.18 ffplay (armhf)
+  lib/                         the 11 shared libs ffplay needs
+  yt-dlp                       2026.10.21 (last release for Python 3.10)
+  buffering.raw                "Buffering…" frame
+```
+
+It uses Spruce's own `spruce/bin/ffmpeg`, `spruce/bin/python/bin/python3.10`,
+SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
+(`Soft Volume Master`).
+
+## How it works
+
+- PyUI app resolves `ytsearch12:<terms>` with yt-dlp (`--flat-playlist -J`).
+- Picking a result resolves `bv*[height<=480][ext=mp4][vcodec^=avc1]+ba[ext=m4a]`
+  to two URLs, writes them to `/tmp/yt_play.txt` and asks Spruce for a handoff
+  through `/tmp/cmd_to_run.sh`.
+- `player.py` runs Spruce's static `ffmpeg` to mux both URLs into MPEG-TS on a
+  pipe → `bin/ffplay` renders it (rotate + scale to the 480×640 panel),
+  `FFPLAY_NOGAMEPAD=1` so the controller belongs to `player.py` (it needs to
+  restart ffmpeg for seeks).
+- If the first stream URLs fail to open, the player re-resolves them once and
+  retries.
+
+## Repo layout
+
+- `device/YouTubeA30/` — the app sources (`youtube_a30.py`, `player.py`, `play.sh`, assets)
+- `patches/` — ffplay patches (gamepad support, `FFPLAY_NOGAMEPAD`) and device test helpers
+- `dist/` — release zip
+- `HANDOFF.md` — design notes, verified behaviour, gotchas (start here)
+
+## Credits
+
+Related: https://github.com/dirtyjobs/moonlight-a30 (armhf build toolchain and
+lib bundle reused for ffplay). Spruce is open source at
+https://github.com/spruceUI/spruceOS.

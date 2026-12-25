@@ -22,10 +22,10 @@ from display.render_mode import RenderMode
 from themes.theme import Theme
 
 PY = "/mnt/SDCARD/spruce/bin/python/bin/python3.10"
-YTDLP = "/mnt/SDCARD/stream/yt-dlp"
 APP_DIR = "/mnt/SDCARD/App/YouTubeA30"
+YTDLP = APP_DIR + "/yt-dlp"
 RECENT_FILE = APP_DIR + "/recent.txt"
-LOG_FILE = "/mnt/SDCARD/stream/youtube-ui.log"
+LOG_FILE = APP_DIR + "/youtube-ui.log"
 PLAY_FILE = "/tmp/yt_play.txt"
 CMD_FILE = "/tmp/cmd_to_run.sh"
 PLAY_SCRIPT = APP_DIR + "/play.sh"
@@ -74,7 +74,7 @@ def _env():
 def _ytdlp(args, timeout):
     return subprocess.run([PY, YTDLP, "--no-warnings"] + args,
                           capture_output=True, text=True, timeout=timeout,
-                          env=_env(), cwd="/mnt/SDCARD/stream")
+                          env=_env(), cwd=APP_DIR)
 
 
 def _fmt_duration(secs):

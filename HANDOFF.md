@@ -161,18 +161,33 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
 
 ## Files
 
-- Device app: `/mnt/SDCARD/App/YouTubeA30/{config.json,icon.png,play.sh,player.py,youtube_a30.py,recent.txt,buffering.raw}`
-  (repo copies `device/YouTubeA30/`).
-- `/mnt/SDCARD/stream/bin/ffplay` (patched 3.2.18), `libs/` (+ libXv,
-  libxcb-shape, libxcb-xfixes), `yt-dlp`, logs, test helpers (inject3/inject4,
-  kbdtype, marker.mp4, test scripts).
+- Device app (self-contained, 17 MB): `/mnt/SDCARD/App/YouTubeA30/`
+  - `config.json`, `icon.png`, `youtube_a30.py` — the PyUI app (`pyuiEntry`)
+  - `player.py`, `play.sh` — the playback controller (STREAM constant = APP_DIR;
+    logs youtube.log / ytmux.log / ffplay.log / youtube-ui.log live here too)
+  - `bin/ffplay` — patched FFmpeg 3.2.18 ffplay (11.7 MB)
+  - `lib/` — the 11 shared libs ffplay needs: libX11, libXau, libXdmcp, libXext,
+    libXv, libbsd, libgcc_s, libsndio, libxcb, libxcb-shape, libxcb-xfixes
+    (resolved with `LD_TRACE_LOADED_OBJECTS=1`; SDL2/z/png come from
+    `spruce/a30/sdl2`, alsa from the system)
+  - `yt-dlp` (2026.10.21), `buffering.raw`, `recent.txt` (user data)
+- `/mnt/SDCARD/stream/` is **MoonlightA30's directory** (its `launch.sh` uses
+  `$DIR/bin/moonlight`, `$DIR/libs` 36 MB bundle, keys, rotate.txt,
+  moonlight-apps.json) — do NOT delete. The bundled `libasound.so.2` in its
+  `libs/` was renamed `.bundled` for the volume fix; verified moonlight 2.7.1
+  still loads and prints usage with the system libasound (only the harmless
+  "no version information available" warning).
+- Release: `dist/YouTubeA30-Spruce470-v1.0.zip` — zip root has `App/YouTubeA30/…`
+  + README.md; extract to SD root on another A30 (Spruce 4.7.0), reboot.
+  Verified on this device by playing straight from the new layout (screenshot of
+  the video frame + audio open logged + clean exit back to PyUI).
 - Build host Cybertron: container `mlbuild` (`podman exec mlbuild …`), ffplay
   source `/tmp/ffmpeg-3.2.18`, patches on host
-  `~/build/moonlight-a30/src/patch_ffjoy*.py`, out `~/build/moonlight-a30/out/bin/`.
+  `~/build/moonlight-a30/src/patch_ffjoy*.py`, out `~/build/moonlight-a30/out/bin/ffplay`
+  (sha256 7614b33aa4f3… = the one in the app's bin/).
 
 ## Open
 
-- Verify pause (A) and seek (L/R) and rocker volume after the A/B swap fix.
 - Buffering frame only shown while restarting; no progress bar.
 - Volume OSD: player reads event3 read-only, on 114/115 SIGSTOPs ffplay, draws a
   bar over the fb (rows 36..603, cols 396..444 = user bottom strip; user_col =
@@ -184,7 +199,9 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   resolve; player re-resolve fixes it (log: `start failed, re-resolving`).
 - Long-video 403 (see Gotchas).
 - Idle shutdown during long playback: long_task.sh is used; untested for 40+ min.
-- Package as a release (zip + README, Spruce 4.7.0 requirement); make repo public.
+- Package as a release: DONE — `dist/YouTubeA30-Spruce470-v1.0.zip` (GitHub release v1.0).
+  Repo still private — make public when ready.
+- Upstream: report the a30-system.json clobbering race to spruceOS.
 - Memory bank `homelab/miyoo-a30.md` needs refreshing (edit on Box + sync.sh).
 
 ## Repo facts

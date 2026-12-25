@@ -2,7 +2,7 @@
 # Entry point principal.sh runs after PyUI exits. All the work (mux + ffplay,
 # gamepad handling, seeking) lives in player.py; this just starts it and keeps
 # output on the card.
-STREAM=/mnt/SDCARD/stream
+STREAM=/mnt/SDCARD/App/YouTubeA30
 LOG="$STREAM/youtube.log"
 mkdir -p "$STREAM" 2>/dev/null
 cd "$STREAM" || exit 1
