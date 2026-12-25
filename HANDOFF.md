@@ -81,13 +81,24 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
 - Spruce stores level 0-20 in `/mnt/SDCARD/Saves/a30-system.json .vol` and sets
   ALSA `amixer set 'Soft Volume Master' <raw>` (`A30.sh`). `pcm.!default` in
   `/etc/asound.conf` = asym → `PlaybackSpeaker` (hooks) → `Playback` (plug →
-  softvol `Soft Volume Master` → PlaybackDmix → hw:sndcodec). SDL2 opens
-  "default", so a rocker step should change live playback level.
+  softvol `Soft Volume Master` (-51..0 dB) → PlaybackDmix → hw:sndcodec). The
+  softvol plugin re-reads the control on every write, so live changes work.
+- **Gotcha that cost a night:** `/mnt/SDCARD/stream/libs` contained a bundled
+  `libasound.so.2` (2017 build from the moonlight-a30 lib bundle). SDL
+  dlopens `libasound.so.2` by soname, and LD_LIBRARY_PATH put that copy in
+  front of the device's `/usr/lib/libasound.so.2`, so ffplay's audio never
+  went through the softvol plugin: the mixer moved (log + level bar changed)
+  but the sound stayed at max. Renamed to `libasound.so.2.bundled` — system
+  alsa-lib is now used and the rockers work. Diagnostic: `aplay -D default`
+  and `ffplay -nodisp` tones at 255/128/0 through the handoff trick, listening.
+- `stream/libs` still holds the full 2021 lib bundle ffplay needs (libSDL2-2.0,
+  libX11, x264...). `stream/libs2` is a copy without libasound (test only).
 - Rockers are handled **only** by `spruce/scripts/buttons_watchdog.sh` (the
   player must not touch volume; an earlier version that also stepped the mixer
   on pad X/Y made the two fight and drive it to 0 = mute).
 - One press = 1 level = ~5% raw ≈ 0.8 dB — barely audible for one or two taps;
-  hold the rocker and it repeats (0.3 s).
+  hold the rocker and it repeats (0.3 s). Holding DOWN from 90% mutes in ~6 s
+  and the first ~8 steps up from mute are near-silent.
 - History: level was found at 0 (muted) more than once — check `.vol` and
   `amixer sget 'Soft Volume Master'` before blaming the player.
 
