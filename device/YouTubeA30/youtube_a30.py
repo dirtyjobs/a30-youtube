@@ -9,6 +9,7 @@ gets the screen and the sound device.
 import json
 import os
 import subprocess
+import threading
 import time
 
 from controller.controller import Controller
@@ -220,6 +221,29 @@ def _exit_pyui():
     os._exit(0)
 
 
+def _busy(ui, title, line, sub, fn):
+    """Run fn() in a worker thread while the screen shows a live timer."""
+    box = {}
+
+    def work():
+        try:
+            box["r"] = fn()
+        except Exception as e:
+            box["e"] = e
+
+    t = threading.Thread(target=work)
+    t.daemon = True
+    t.start()
+    t0 = time.time()
+    while t.is_alive():
+        s = int(time.time() - t0)
+        ui.message(title, "%s%s  %ds" % (line, "." * (1 + s % 3), s), sub)
+        t.join(0.6)
+    if "e" in box:
+        raise box["e"]
+    return box.get("r")
+
+
 def run(**kwargs):
     _log("open")
     ui = _Ui()
@@ -261,7 +285,7 @@ def run(**kwargs):
         ui.message("YouTube", "Searching...", ui.cut(term))
         _log("search %r" % term)
         try:
-            results = _search(term)
+            results = _busy(ui, "YouTube", "Searching", ui.cut(term), lambda: _search(term))
         except Exception as e:
             _log("search failed: %s" % e)
             ui.message("YouTube", "Search failed", ui.cut(str(e)))
@@ -295,7 +319,8 @@ def run(**kwargs):
                 ui.message("YouTube", "Starting...", ui.cut(r["title"]))
                 _log("resolve %s" % r["id"])
                 try:
-                    v, a = _resolve(r["id"])
+                    v, a = _busy(ui, "YouTube", "Getting video", ui.cut(r["title"]),
+                                 lambda: _resolve(r["id"]))
                 except Exception as e:
                     _log("resolve failed: %s" % e)
                     ui.message("YouTube", "Could not get video", ui.cut(str(e)))
