@@ -150,8 +150,14 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
 
 - Verify pause (A) and seek (L/R) and rocker volume after the A/B swap fix.
 - Buffering frame only shown while restarting; no progress bar.
-- Volume OSD during playback: not present (rockers never reach the player;
-  would need reading event3 read-only in player.py).
+- Volume OSD: player reads event3 read-only, on 114/115 SIGSTOPs ffplay, draws a
+  bar over the fb (rows 36..603, cols 396..444 = user bottom strip; user_col =
+  639 - fb_row) and SIGCONTs ~0.8 s after the last press. Verified on the panel
+  with `draw_volume_osd(45)` + fbgrab. Side effect: ~1 s freeze/audio gap per
+  press. Rocker steps stay Spruce's (1 level = 5%); holding DOWN from 230 mutes
+  in ~6 s, so raising from mute needs ~8 presses to be audible.
+- One video (N3yVt7nzQKg) keeps producing 403-ish URLs on the app's first
+  resolve; player re-resolve fixes it (log: `start failed, re-resolving`).
 - Long-video 403 (see Gotchas).
 - Idle shutdown during long playback: long_task.sh is used; untested for 40+ min.
 - Package as a release (zip + README, Spruce 4.7.0 requirement); make repo public.
