@@ -43,6 +43,12 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
 ## How it works
 
 - PyUI app resolves `ytsearch12:<terms>` with yt-dlp (`--flat-playlist -J`).
+- Results are shown as 4 rows of thumbnail + title (thumb 160×90 from
+  `i.ytimg.com/.../mqdefault.jpg`, title up to 2 lines, channel · duration under
+  it). Thumbnails download in the background as you scroll (placeholders first)
+  and are cached in `App/YouTubeA30/thumbs/<id>.jpg`. The last row of the list
+  is `>> More results (page N)` — it re-queries `ytsearch(N*12)` and appends
+  the next 12 entries.
 - Picking a result resolves `bv*[height<=480][ext=mp4][vcodec^=avc1]+ba[ext=m4a]`
   to two URLs, writes them to `/tmp/yt_play.txt` and asks Spruce for a handoff
   through `/tmp/cmd_to_run.sh`.

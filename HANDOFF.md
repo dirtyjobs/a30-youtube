@@ -1,11 +1,14 @@
 # HANDOFF — a30-youtube
 
-_Last updated 2026-12-25 late evening. Working app on the device: Apps menu → YouTube →
-on-screen keyboard search → results list → video plays full screen with sound.
-Controls, all confirmed working on the device: A pause/resume, B quit, D-pad
-L/R seek ±10 s (buffering frame while restarting), top volume rockers (Spruce's
-watchdog → `Soft Volume Master`, now audible because the shadowing bundled
-libasound was removed — see Volume) with an on-screen level bar._
+_Last updated 2026-12-25 late night. Working app on the device: Apps menu → YouTube →
+on-screen keyboard search → thumbnail result rows (4 visible: 160×90 thumb left,
+title/channel/duration right; thumbs load in the background and cache in
+App/YouTubeA30/thumbs/; last row `>> More results (page N)`) → video plays full
+screen with sound. Controls, all confirmed working: A pause/resume, B quit,
+D-pad L/R seek ±10 s (buffering frame while restarting), top volume rockers
+(Spruce's watchdog → `Soft Volume Master`, audible after the bundled libasound
+shadowing was removed — see Volume). The volume OSD bar was removed again
+(freeze per press was not welcome). User-verified: thumbnails work._
 
 ## What this is
 
