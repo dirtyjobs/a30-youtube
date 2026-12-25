@@ -152,7 +152,7 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   random apps. `kbdtype.py` types on the OSK (layout with ⇪/↑ at col 0).
 - Killing a `ffmpeg | ffplay` subshell leaves orphans — kill PIDs.
 - `/tmp` is writable and survives PyUI exit (yt_play.txt, cmd_to_run.sh).
-- Device SSH: `root@192.168.0.180` password only; helper
+- Device SSH: `root@<A30-ip>` password only; helper
   `~/.hermes/profiles/homelab/cache/scratch/ssh_pw.py <pw> <ip> root '<cmd>'`
   (`SSH_DEADLINE` extends the 60 s cap). Push files via HTTP :8005 serving
   `~/.hermes/profiles/homelab/cache/scratch/a30ship` + device curl; pull with
@@ -199,13 +199,13 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   resolve; player re-resolve fixes it (log: `start failed, re-resolving`).
 - Long-video 403 (see Gotchas).
 - Idle shutdown during long playback: long_task.sh is used; untested for 40+ min.
-- Package as a release: DONE — `dist/YouTubeA30-Spruce470-v1.0.zip` (GitHub release v1.0).
-  Repo still private — make public when ready.
+- Package as a release: DONE — `dist/YouTubeA30-Spruce470-v1.0.zip` (GitHub release v1.0);
+  repo public since 2026-12-25.
 - Upstream: report the a30-system.json clobbering race to spruceOS.
 - Memory bank `homelab/miyoo-a30.md` needs refreshing (edit on Box + sync.sh).
 
 ## Repo facts
 
-- Private repo `github.com/dirtyjobs/a30-youtube`; commit identity
+- Public repo `github.com/dirtyjobs/a30-youtube`; commit identity
   `dirtyjobs <dirtyjobs@users.noreply.github.com>` (per-commit, set on Cybertron,
   `gh` auth lives there).
