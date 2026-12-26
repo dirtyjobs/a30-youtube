@@ -86,7 +86,7 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
 - `patches/` — ffplay patches (gamepad support, `FFPLAY_NOGAMEPAD`) and device
   test helpers
 - `HANDOFF.md` — design notes, verified behaviour, gotchas (start here)
-- Release zips (with the `bin/ffplay`, `lib/`, `yt-dlp` binaries) live on the
+- Release zips (with the `bin/ytcedar`, `lib/`, `yt-dlp` binaries) live on the
   Releases page, not in the git tree.
 
 ## Credits
