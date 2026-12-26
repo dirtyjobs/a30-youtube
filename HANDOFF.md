@@ -63,6 +63,16 @@ software ≈162% CPU of one core (video only) vs ytcedar ≈64% (video+audio).
 ytcedar's stderr lands in `ffplay.log` (log prefix `minifin-player ...`).
 Cedar note: YouTube H.264 has no AUD NALs, so `cedar_send` submits each packet
 directly instead of splitting on AUD.
+Threading (since v1.5): reader thread demuxes stdin into bounded video/audio
+packet queues; the audio thread decodes AAC -> swresample -> SDL queue on its
+own; the main thread feeds Cedar and presents against the audio clock (drops
+frames when >300 ms late; wall-clock fallback without audio). v1 (single loop)
+starved audio during video waits — sound was intermittent and underran
+constantly. Measured after threading: 2 startup underruns then none; ~87% CPU
+on the user's current video (854x480), 64% on the earlier test clip.
+`resume_ui.py` readiness: polls /dev/fb0 for the first painted frame after
+MainUI appears instead of a fixed 8 s sleep — measured "app opened on try 1,
+2.9 s after MainUI" (was ~8 s wait + retry).
 
 `play.sh` just execs `/mnt/SDCARD/App/YouTubeA30/player.py`. It owns the pad
 (`/dev/input/event4`) and runs `ffmpeg` (Spruce static build, gnutls) muxing the
