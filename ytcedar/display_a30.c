@@ -166,7 +166,15 @@ int display_set_video(Display *d, int src_w, int src_h, double sar)
     size_t need = (size_t)w * h * 4;
     if (d->stage_cap < need) {
         free(d->stage);
-        d->stage = calloc((size_t)d->W * d->H, 4);
+        d->stage = NULL;
+        /* FFmpeg 3.2's NEON NV21->BGRA converter stores rows with VST4
+         * alignment hints (16-byte), so the stage buffer must be 32-byte
+         * aligned: calloc only guarantees 8 bytes on armhf and the trap
+         * lands on the first frame of some widths (e.g. 640x480). */
+        if (posix_memalign((void **)&d->stage, 32, (size_t)d->W * d->H * 4) != 0)
+            d->stage = NULL;
+        if (d->stage)
+            memset(d->stage, 0, (size_t)d->W * d->H * 4);
         if (!d->stage) {
             d->stage_cap = 0;
             return -1;
