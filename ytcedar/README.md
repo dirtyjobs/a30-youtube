@@ -10,8 +10,8 @@ Allwinner **Cedar VE** (`/dev/cedar_dev` via CedarX `libvdecoder`, `libVE`,
 
 ## Provenance / licence
 
-Taken from **Zandengoff's [MiniFin-a30](https://github.com/Zandengoff/MiniFin-a30) repo** (
-`player/`), GPL-2.0-or-later — thanks for working out the A30 pieces:
+Taken from **Zandengoff's [MiniFin-a30](https://github.com/Zandengoff/MiniFin-a30) repo**
+(their `player/` dir), GPL-2.0-or-later — thanks for working out the A30 pieces:
 
 - `video_cedar.c`, `video_cedar.h` — Cedar decoder wrapper (one change here:
   `cedar_send` submits each packet directly, because the YouTube H.264 streams
