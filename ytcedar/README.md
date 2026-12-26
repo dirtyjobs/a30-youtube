@@ -23,9 +23,12 @@ Taken from **Zandengoff's MiniFin-a30 port** (github.com/Zandengoff/MiniFin-a30,
 - `cedar/include/` — Allwinner CedarX headers; the `.so` libraries are
   Allwinner vendor binaries (shipped in the release zip, `App/YouTubeA30/lib/`)
 
-Ours: `ytcedar.c` — demux + presentation clock loop (libavformat 3.2, the same
-FFmpeg the old ffplay build used), AAC decode (3.2 audio API) → swresample →
-SDL, graceful SIGTERM.
+Ours: `ytcedar.c` — a reader thread demuxing stdin (libavformat 3.2, the same
+FFmpeg the old ffplay build used) into bounded video/audio packet queues, an
+audio thread (AAC via libavcodec 3.2 → swresample → SDL queue, so sound never
+waits on video) and a main thread that feeds Cedar and presents frames against
+the audio clock; graceful SIGTERM. (v1 was a single loop — it starved audio
+during video waits and stuttered; the threads landed in v1.5.)
 
 ## Build
 
@@ -52,4 +55,5 @@ Needs at runtime: the `lib/` dir on LD_LIBRARY_PATH (Cedar `.so` + X/xcb libs),
 | player | CPU |
 |---|---|
 | ffplay 3.2 software decode (video only, `-an`) | ~162% |
-| ytcedar (Cedar decode + audio + fb0 rotate) | ~64% |
+| ytcedar (Cedar decode + audio + fb0 rotate), 854×480 test clip | ~64% |
+| ytcedar, 854×480 (another video, threaded build) | ~87% |

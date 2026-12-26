@@ -4,7 +4,7 @@ _Last updated 2026-12-25 late night. Working app on the device: Apps menu → Yo
 on-screen keyboard search → thumbnail result rows (4 visible: 160×90 thumb left,
 title/channel/duration right; thumbs load in the background and cache in
 App/YouTubeA30/thumbs/; last row `>> More results (page N)`) → video plays full
-screen with sound. Controls, all confirmed working: A pause/resume, B quit,
+screen with sound. Controls, all confirmed working: A pause/resume, B back to the results grid,
 D-pad L/R seek ±10 s (buffering frame while restarting), top volume rockers
 (Spruce's watchdog → `Soft Volume Master`, audible after the bundled libasound
 shadowing was removed — see Volume). The volume OSD bar was removed again
@@ -14,7 +14,8 @@ shadowing was removed — see Volume). The volume OSD bar was removed again
 
 A native Spruce YouTube app for the **Miyoo A30 on Spruce 4.7.0**: PyUI-native
 front end (`pyuiEntry`, PyUI's on-screen keyboard, `yt-dlp ytsearch`) + armhf
-**ffplay** (FFmpeg 3.2.18, Spruce SDL2 + ALSA), ≤480p H.264/AAC.
+**ytcedar** (Cedar VE hardware H.264 decode, FFmpeg 3.2 demux, Spruce SDL2 +
+ALSA; `ytcedar/`), ≤480p H.264/AAC.
 
 Spruce is open source: `github.com/spruceUI/spruceOS` (default branch
 `Development`). Its `RetroArch/platform/a30.button.mapping.nightmare.txt`
@@ -37,9 +38,10 @@ packaging patterns).
 5. `principal.sh` runs `play.sh` → `exec player.py` (the controller, see below).
    When the player ends (B, or the stream ending) it starts `resume_ui.py`
    detached and exits; PyUI restarts on the Apps menu with YouTube still
-   selected, `resume_ui.py` waits for MainUI (~8 s) and presses A on
-   `/dev/input/event3` (key 57) — retried every 2.6 s until `/tmp/yt_opened`
-   appears — and `youtube_a30.run()` finds `/tmp/yt_resume.json` (written when
+   selected, `resume_ui.py` waits for MainUI, then for the first frame painted
+   to `/dev/fb0` (it is blank while PyUI starts), and presses A on
+   `/dev/input/event3` (key 57) 0.35 s later — retried every ~1 s until
+   `/tmp/yt_opened` appears — and `youtube_a30.run()` finds `/tmp/yt_resume.json` (written when
    the user pressed A on a result) and opens the same grid again (search term,
    results+page, scroll, selection; thumbnails from the cache). Without the
    resume file a normal launch still starts at the home list. Verified by
@@ -53,14 +55,14 @@ packaging patterns).
 `ytcedar/`, lifted from Zandengoff's MiniFin-a30 port, GPL-2.0-or-later):
 Cedar VE hardware H.264 decode through `/dev/cedar_dev` (CedarX libvdecoder/
 libVE/libvideoengine/libawh264 in `lib/`), CPU compose + 90° CCW rotation to
-`/dev/fb0`, AAC via libavcodec 3.2 + swresample → SDL2 ALSA queue (~100 ms),
-wall-clock video pacing; no pad handling (player.py still owns the pad:
-SIGSTOP pause, SIGTERM = graceful stop for seek/quit restarts). It reads the
-same MPEG-TS pipe from Spruce's ffmpeg that ffplay used. `bin/ffplay` (the
-FFmpeg 3.2.18 build) is still on the device as a reference fallback but is no
-longer referenced by player.py. Measured on the same 854×480 video: ffplay
-software ≈162% CPU of one core (video only) vs ytcedar ≈64% (video+audio).
-ytcedar's stderr lands in `ffplay.log` (log prefix `minifin-player ...`).
+`/dev/fb0`, AAC via libavcodec 3.2 + swresample → SDL2 ALSA queue (~100 ms);
+no pad handling (player.py still owns the pad: SIGSTOP pause, SIGTERM =
+graceful stop for seek/quit restarts). It reads the same MPEG-TS pipe from
+Spruce's ffmpeg that ffplay used. `bin/ffplay` (the FFmpeg 3.2.18 build) is no
+longer referenced by player.py (the binary may still sit on the card as a
+reference fallback). Measured on the same 854×480 video: ffplay software
+≈162% CPU of one core (video only) vs ytcedar ≈64% (video+audio, v1 decode).
+ytcedar's stderr lands in `ytcedar.log` (log prefix `minifin-player ...`).
 Cedar note: YouTube H.264 has no AUD NALs, so `cedar_send` submits each packet
 directly instead of splitting on AUD.
 Threading (since v1.5): reader thread demuxes stdin into bounded video/audio
@@ -76,12 +78,13 @@ MainUI appears instead of a fixed 8 s sleep — measured "app opened on try 1,
 
 `play.sh` just execs `/mnt/SDCARD/App/YouTubeA30/player.py`. It owns the pad
 (`/dev/input/event4`) and runs `ffmpeg` (Spruce static build, gnutls) muxing the
-two URLs to MPEG-TS on a pipe → our `ffplay` reads stdin with the rotation filter
-`transpose=2,scale=480:640:force_original_aspect_ratio=decrease,pad=480:640:(ow-iw)/2:(oh-ih)/2`.
+two URLs to MPEG-TS on a pipe → `ytcedar` reads that TS on stdin; the 90° CCW
+rotation + fit to 640×360 happen inside ytcedar/display_a30 (there is no `-vf`
+filter any more).
 
-- **A / START** = pause/resume (SIGSTOP/SIGCONT of ffplay; ffmpeg blocks on the
+- **A / START** = pause/resume (SIGSTOP/SIGCONT of ytcedar; ffmpeg blocks on the
   full pipe).
-- **B / SELECT** = quit.
+- **B / SELECT** = end playback (-> resume_ui brings the grid back).
 - **D-pad left/right** = seek −10 / +10 s. A pipe cannot be seeked, so the
   pipeline is restarted with `-ss <pos>` on both inputs; position is tracked
   from wall clock minus paused time. Retries once, falls back to the old
@@ -90,12 +93,10 @@ two URLs to MPEG-TS on a pipe → our `ffplay` reads stdin with the rotation fil
   pre-rendered "Buffering...", fb orientation) to `/dev/fb0` before every
   (re)start so the gap is not black.
 - `long_task.sh start/end youtube` holds off Spruce's idle shutdown.
-- `ffplay` is started with `FFPLAY_NOGAMEPAD=1` (patched ffplay skips its own
-  gamepad init so the two do not fight).
-- Logs: `/mnt/SDCARD/stream/youtube.log` (player events incl. `pad A -> pause`,
-  `pad key N (ignored)`, `play from Xs`, `audio /dev/snd/...` at +8 s,
-  `ffplay ended rc=`); `ytmux.log` (ffmpeg), `ffplay.log` (ffplay stderr),
-  `youtube-ui.log` (app events).
+- Logs (all in `App/YouTubeA30/`): `youtube.log` (player + resume events incl.
+  `pad A -> pause`, `pad key N (ignored)`, `play from Xs`, `audio /dev/snd/...`
+  at +8 s, `ytcedar ended rc=`), `ytmux.log` (ffmpeg stderr), `ytcedar.log`
+  (ytcedar stderr), `youtube-ui.log` (app events).
 
 ### A30 button codes (measured on 4.7.0)
 
@@ -163,15 +164,16 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
 
 ## Gotchas
 
-- **Rotation**: fb is 480x640 portrait; user view = `transpose=1` of a raw
-  `fbgrab`. Filter above.
-- **h264 only**: plain `bv*[height<=480][ext=mp4]` picks AV1 (itag 397) →
-  ffplay 3.2 FPE crash. Keep `[vcodec^=avc1]`.
-- **Our ffplay has no https** (no TLS in the build); Spruce's ffmpeg does the
-  fetching.
+- **Rotation**: fb is 480x640 portrait; ytcedar's display_a30 does the 90° CCW
+  rotation itself (log: `90 CCW`). User view = `transpose=1` of a raw `fbgrab`.
+- **h264 only**: plain `bv*[height<=480][ext=mp4]` picks AV1 (itag 397), which
+  ytcedar/Cedar cannot decode (old ffplay 3.2 FPE-crashed on it too). Keep
+  `[vcodec^=avc1]`.
+- **ytcedar has no https** (no TLS in the FFmpeg 3.2 libs it links; same as
+  ffplay was); Spruce's ffmpeg does the fetching.
 - **Never put `/mnt/SDCARD/stream/libs` on `LD_LIBRARY_PATH` for yt-dlp**: it
   shadows `libresolv.so.2` / `libnss_files.so.2` → `[Errno -5] No address
-  associated with hostname`. Only set it on the ffplay command line; player.py
+  associated with hostname`. Only set it on the ytcedar command line; player.py
   strips LD_* for yt-dlp/ffmpeg.
 - **yt-dlp 2026.10.21** is pinned (last release with `requires_python >=3.10`;
   the A30 has 3.10). No JS runtime needed for the visionos formats used; bellard
@@ -180,13 +182,13 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
 - **googlevideo 403s**: a 3-hour video's URL returned 403 to ffmpeg on the
   device while the same video worked from Box (`yt-dlp` 2026.10.21 + ffmpeg
   7.1); device probing of that URL turned into 403 for all requests. Also one
-  run died at start (`ffplay rc=-8 ffmpeg_rc=8`) — ffmpeg failed to open and
-  ffplay FPEs on the dead pipe. player.py now retries the start once.
+  run died at start (`ytcedar rc=-8 ffmpeg_rc=8`) — ffmpeg failed to open and
+  the player FPEs on the dead pipe. player.py now retries the start once.
   Hypothesis: long/large files + device's ffmpeg (N-71064 static) or edge
   behaviour — unresolved.
 - **ffplay 3.2 has no joystick support**; patched (gamepad pause/quit/seek/vol)
-  but unused now because player.py owns the pad; the patch still carries
-  `FFPLAY_NOGAMEPAD=1` guard.
+  — historical: the app runs ytcedar now and player.py owns the pad; the
+  `FFPLAY_NOGAMEPAD=1` guard from that patch is no longer set.
 - **Pause via SIGSTOP**: `Popen.poll()` must not be taken as "exited" for a
   stopped child (it is not, without WUNTRACED).
 - **Never `sendevent` with args** on this device (stdin-driven helper); write
@@ -196,7 +198,7 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   automation is needed, read the screen (fbgrab → transpose) before each action
   — the idle clock screen eats the first A press, and blind navigation lands in
   random apps. `kbdtype.py` types on the OSK (layout with ⇪/↑ at col 0).
-- Killing a `ffmpeg | ffplay` subshell leaves orphans — kill PIDs.
+- Killing a `ffmpeg | ytcedar` subshell leaves orphans — kill PIDs.
 - `/tmp` is writable and survives PyUI exit (yt_play.txt, cmd_to_run.sh).
 - Device SSH: `root@<A30-ip>` password only; helper
   `~/.hermes/profiles/homelab/cache/scratch/ssh_pw.py <pw> <ip> root '<cmd>'`
@@ -209,13 +211,15 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
 
 - Device app (self-contained, 17 MB): `/mnt/SDCARD/App/YouTubeA30/`
   - `config.json`, `icon.png`, `youtube_a30.py` — the PyUI app (`pyuiEntry`)
-  - `player.py`, `play.sh` — the playback controller (STREAM constant = APP_DIR;
-    logs youtube.log / ytmux.log / ffplay.log / youtube-ui.log live here too)
-  - `bin/ffplay` — patched FFmpeg 3.2.18 ffplay (11.7 MB)
-  - `lib/` — the 11 shared libs ffplay needs: libX11, libXau, libXdmcp, libXext,
-    libXv, libbsd, libgcc_s, libsndio, libxcb, libxcb-shape, libxcb-xfixes
-    (resolved with `LD_TRACE_LOADED_OBJECTS=1`; SDL2/z/png come from
-    `spruce/a30/sdl2`, alsa from the system)
+  - `player.py`, `play.sh`, `resume_ui.py` — playback controller + return-to-grid
+    helper (STREAM constant = APP_DIR; logs youtube.log / ytmux.log /
+    ytcedar.log / youtube-ui.log live here too)
+  - `bin/ytcedar` — Cedar VE player (11.3 MB; sources in `ytcedar/`)
+  - `lib/` — 15 shared libs: libX11, libXau, libXdmcp, libXext, libXv, libbsd,
+    libgcc_s, libsndio, libxcb, libxcb-shape, libxcb-xfixes (the FFmpeg-3.2
+    deps carried over from ffplay) + libvdecoder, libVE, libvideoengine,
+    libawh264 (CedarX). SDL2/z/png come from `spruce/a30/sdl2`, alsa from the
+    system. This device also still has the unused `bin/ffplay`.
   - `yt-dlp` (2026.10.21), `buffering.raw`, `recent.txt` (user data)
 - `/mnt/SDCARD/stream/` is **MoonlightA30's directory** (its `launch.sh` uses
   `$DIR/bin/moonlight`, `$DIR/libs` 36 MB bundle, keys, rotate.txt,
@@ -223,14 +227,18 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   `libs/` was renamed `.bundled` for the volume fix; verified moonlight 2.7.1
   still loads and prints usage with the system libasound (only the harmless
   "no version information available" warning).
-- Release: `dist/YouTubeA30-Spruce470-v1.0.zip` — zip root has `App/YouTubeA30/…`
-  + README.md; extract to SD root on another A30 (Spruce 4.7.0), reboot.
-  Verified on this device by playing straight from the new layout (screenshot of
-  the video frame + audio open logged + clean exit back to PyUI).
-- Build host Cybertron: container `mlbuild` (`podman exec mlbuild …`), ffplay
-  source `/tmp/ffmpeg-3.2.18`, patches on host
-  `~/build/moonlight-a30/src/patch_ffjoy*.py`, out `~/build/moonlight-a30/out/bin/ffplay`
-  (sha256 7614b33aa4f3… = the one in the app's bin/).
+- Releases: latest is `dist/YouTubeA30-Spruce470-v1.6.zip` (GitHub release
+  v1.6) — zip root has `App/YouTubeA30/…` + README.md; extract to SD root on
+  another A30 (Spruce 4.7.0), reboot. v1.0–v1.3 shipped ffplay; v1.4 shipped
+  ytcedar v1 (stuttered — superseded); v1.5+ has the threaded ytcedar. Install
+  from v1.5 or later.
+- Build host Cybertron: container `mlbuild` (`podman exec mlbuild …`).
+  ytcedar: source `~/build/moonlight-a30/src/ytcedar/` (build command in
+  `ytcedar/README.md`), out `~/build/moonlight-a30/out/bin/ytcedar`, built
+  against the static FFmpeg 3.2.18 libs at `/tmp/ffmpeg-3.2.18` in the
+  container. Old ffplay: source `/tmp/ffmpeg-3.2.18`, patches
+  `~/build/moonlight-a30/src/patch_ffjoy*.py`, out `…/out/bin/ffplay` (sha256
+  7614b33aa4f3…).
 
 ## Open
 
@@ -250,8 +258,8 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   resolve; player re-resolve fixes it (log: `start failed, re-resolving`).
 - Long-video 403 (see Gotchas).
 - Idle shutdown during long playback: long_task.sh is used; untested for 40+ min.
-- Package as a release: DONE — `dist/YouTubeA30-Spruce470-v1.0.zip` (GitHub release v1.0);
-  repo public since 2026-12-25.
+- Package as a release: DONE (GitHub releases up to v1.6); repo public since
+  2026-12-25.
 - Upstream: report the a30-system.json clobbering race to spruceOS.
 - Memory bank `homelab/miyoo-a30.md` needs refreshing (edit on Box + sync.sh).
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Entry point principal.sh runs after PyUI exits. All the work (mux + ffplay,
+# Entry point principal.sh runs after PyUI exits. All the work (mux + ytcedar,
 # gamepad handling, seeking) lives in player.py; this just starts it and keeps
 # output on the card.
 STREAM=/mnt/SDCARD/App/YouTubeA30

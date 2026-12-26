@@ -26,7 +26,7 @@ Requires **Spruce 4.7.0 on a Miyoo A30**. No file editing, no SSH.
 
 1. Download the latest zip from
    [Releases](https://github.com/dirtyjobs/a30-youtube/releases/latest)
-   (`YouTubeA30-Spruce470-v1.3.zip`).
+   (`YouTubeA30-Spruce470-v1.6.zip`).
 2. Extract it onto the root of the SD card → `/mnt/SDCARD/App/YouTubeA30/…`.
 3. Reboot (or leave and re-enter PyUI). **YouTube** is in the Apps menu.
 
@@ -67,11 +67,12 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
   onto `/dev/fb0` and plays AAC through SDL2/ALSA. `player.py` owns the pad
   (pause = SIGSTOP, seek = restart ffmpeg/ytcedar at the new offset, quit =
   SIGTERM). If the first stream URLs fail to open, it re-resolves once and
-  retries. CPU on an 854×480 video: ~64% of one core with ytcedar vs ~162% with
-  the old software ffplay path.
+  retries. CPU on an 854×480 video: ~64–87% of one core with ytcedar vs ~162%
+  with the old software ffplay path.
 - When playback ends (B, or the stream ending), the player starts `resume_ui.py`
   detached: PyUI restarts on the Apps menu with YouTube still selected, the
-  helper presses A once the menu is up, and `youtube_a30.run()` reopens the
+  helper presses A once PyUI has painted its first frame, and
+  `youtube_a30.run()` reopens the
   saved grid — same search, page, scroll and selected row, thumbnails straight
   from the cache.
 - While a video plays, a small guard thread keeps Spruce's `a30-system.json`
@@ -83,8 +84,10 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
 
 - `device/YouTubeA30/` — the app sources (`youtube_a30.py`, `player.py`,
   `resume_ui.py`, `play.sh`, assets)
-- `patches/` — ffplay patches (gamepad support, `FFPLAY_NOGAMEPAD`) and device
-  test helpers
+- `ytcedar/` — the Cedar VE player sources + provenance/build notes
+  (`ytcedar/README.md`)
+- `patches/` — historical ffplay patches (the old CPU decoder, no longer used)
+  and device test helpers
 - `HANDOFF.md` — design notes, verified behaviour, gotchas (start here)
 - Release zips (with the `bin/ytcedar`, `lib/`, `yt-dlp` binaries) live on the
   Releases page, not in the git tree.

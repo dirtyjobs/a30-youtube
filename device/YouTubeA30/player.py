@@ -2,13 +2,14 @@
 """Playback controller for the YouTube app on the Miyoo A30.
 
 Reads /tmp/yt_play.txt (line 1 video URL, line 2 audio URL, line 3 title),
-runs Spruce's ffmpeg to mux the two streams into MPEG-TS on a pipe and our
-ffplay to render it, and owns the gamepad (/dev/input/event4):
+runs Spruce's ffmpeg to mux the two streams into MPEG-TS on a pipe and feeds
+bin/ytcedar (Cedar VE hardware decode, see ytcedar/) to render it, and owns
+the gamepad (/dev/input/event4):
 
-    A / START     pause / resume  (SIGSTOP / SIGCONT of ffplay)
-    B / SELECT    quit
-    D-pad L / R   seek -10 s / +10 s  (ffmpeg is restarted at the new offset,
-                  because a pipe cannot be seeked)
+    A / START     pause / resume  (SIGSTOP / SIGCONT of ytcedar)
+    B / SELECT    end playback (the paused/ended stream counts as finished)
+    D-pad L / R   seek -10 s / +10 s  (ffmpeg + ytcedar are restarted at the
+                  new offset, because a pipe cannot be seeked)
 
 Volume is left to Spruce: the volume rockers on top of the unit drive
 Spruce's buttons_watchdog, which sets ALSA 'Soft Volume Master' (the softvol
@@ -27,13 +28,13 @@ import time
 
 STREAM = "/mnt/SDCARD/App/YouTubeA30"
 FFMPEG = "/mnt/SDCARD/spruce/bin/ffmpeg"
-FFPLAY = STREAM + "/bin/ytcedar"   # Cedar VE decode + fb0/ALSA (lifted from MiniFin-a30; ffplay was the CPU fallback)
+DECODER = STREAM + "/bin/ytcedar"  # Cedar VE decode + fb0/ALSA (lifted from MiniFin-a30, see ytcedar/)
 PLAY_FILE = "/tmp/yt_play.txt"
 BUFFER_RAW = STREAM + "/buffering.raw"
 LONG_TASK = "/mnt/SDCARD/spruce/scripts/long_task.sh"
 LOG = STREAM + "/youtube.log"
 MUX_LOG = STREAM + "/ytmux.log"
-FF_LOG = STREAM + "/ffplay.log"
+DEC_LOG = STREAM + "/ytcedar.log"
 PAD = "/dev/input/event4"
 LIB_PATH = "/mnt/SDCARD/spruce/a30/sdl2:" + STREAM + "/lib"
 
@@ -85,7 +86,7 @@ def log(msg):
 def _auto_resume():
     """Ending playback should land back in the results list, not the Apps menu.
 
-    PyUI has to be out of the way while ffplay owns the screen and the sound
+    PyUI has to be out of the way while ytcedar owns the screen and the sound
     card, so playback is a handoff and PyUI restarts afterwards. A detached
     helper (resume_ui.py) waits for the menu and presses A on the Apps entry
     (YouTube is the selected app after a handoff); youtube_a30.run() then finds
@@ -181,7 +182,7 @@ class Player:
     def __init__(self, vurl, aurl):
         self.vurl, self.aurl = vurl, aurl
         self.ffmpeg = None
-        self.ffplay = None
+        self.dec = None
         self.muxlog = None
         self.plog = None
         self.base = 0.0
@@ -218,26 +219,25 @@ class Player:
                                        stderr=self.muxlog, env=env, cwd=STREAM)
         env2 = os.environ.copy()
         env2["LD_LIBRARY_PATH"] = LIB_PATH
-        env2["FFPLAY_NOGAMEPAD"] = "1"
-        self.plog = open(FF_LOG, "a")
-        self.ffplay = subprocess.Popen(
-            [FFPLAY],
+        self.plog = open(DEC_LOG, "a")
+        self.dec = subprocess.Popen(
+            [DECODER],
             stdin=self.ffmpeg.stdout, stdout=subprocess.DEVNULL,
             stderr=self.plog, env=env2, cwd=STREAM)
-        self.ffmpeg.stdout.close()       # ffmpeg sees SIGPIPE if ffplay exits
+        self.ffmpeg.stdout.close()       # ffmpeg sees SIGPIPE if ytcedar exits
         self.base = pos
         self.t0 = time.monotonic()
         self.paused = False
         self.paused_at = 0.0
         self.paused_total = 0.0
         self.audio_logged = False
-        log("play from %.0fs (ffplay %d, ffmpeg %d)" % (pos, self.ffplay.pid, self.ffmpeg.pid))
+        log("play from %.0fs (ytcedar %d, ffmpeg %d)" % (pos, self.dec.pid, self.ffmpeg.pid))
 
     def alive(self):
-        return self.ffplay is not None and self.ffplay.poll() is None
+        return self.dec is not None and self.dec.poll() is None
 
     def returncodes(self):
-        fp = self.ffplay.poll() if self.ffplay else None
+        fp = self.dec.poll() if self.dec else None
         fm = self.ffmpeg.poll() if self.ffmpeg else None
         return fp, fm
 
@@ -250,19 +250,19 @@ class Player:
         return True
 
     def stop(self):
-        for p in (self.ffplay, self.ffmpeg):
+        for p in (self.dec, self.ffmpeg):
             if p and p.poll() is None:
                 try:
                     p.send_signal(signal.SIGCONT)
                 except OSError:
                     pass
-        for p in (self.ffplay, self.ffmpeg):
+        for p in (self.dec, self.ffmpeg):
             if p and p.poll() is None:
                 try:
                     p.terminate()
                 except OSError:
                     pass
-        for p in (self.ffplay, self.ffmpeg):
+        for p in (self.dec, self.ffmpeg):
             if p:
                 try:
                     p.wait(timeout=3)
@@ -277,7 +277,7 @@ class Player:
                     f.close()
             except OSError:
                 pass
-        self.ffplay = self.ffmpeg = None
+        self.dec = self.ffmpeg = None
 
     def toggle_pause(self):
         if not self.alive():
@@ -286,12 +286,12 @@ class Player:
         if self.paused:
             self.paused_total += now - self.paused_at
             self.paused = False
-            self.ffplay.send_signal(signal.SIGCONT)
+            self.dec.send_signal(signal.SIGCONT)
             log("resume at %.0fs" % self.position())
         else:
             self.paused = True
             self.paused_at = now
-            self.ffplay.send_signal(signal.SIGSTOP)
+            self.dec.send_signal(signal.SIGSTOP)
             log("pause at %.0fs" % self.position())
 
     def seek(self, delta):
@@ -311,19 +311,19 @@ class Player:
         if self.wait_alive(3.5):
             return True
         fp, fm = self.returncodes()
-        log("start at %.0fs died ffplay_rc=%s ffmpeg_rc=%s, retry" % (pos, fp, fm))
+        log("start at %.0fs died ytcedar_rc=%s ffmpeg_rc=%s, retry" % (pos, fp, fm))
         show_buffering()
         time.sleep(0.6)
         self.start(pos)
         if self.wait_alive(3.5):
             return True
         fp, fm = self.returncodes()
-        log("start retry died ffplay_rc=%s ffmpeg_rc=%s" % (fp, fm))
+        log("start retry died ytcedar_rc=%s ffmpeg_rc=%s" % (fp, fm))
         return False
 
     def log_audio(self):
         try:
-            fd_dir = "/proc/%d/fd" % self.ffplay.pid
+            fd_dir = "/proc/%d/fd" % self.dec.pid
             links = [os.readlink(os.path.join(fd_dir, f)) for f in os.listdir(fd_dir)]
             snd = sorted({x for x in links if "snd" in x})
             log("audio %s" % (", ".join(snd) if snd else "NOT OPEN"))
@@ -385,7 +385,7 @@ def run():
         while not quit_now:
             if not player.alive():
                 fp, fm = player.returncodes()
-                log("ffplay ended rc=%s ffmpeg_rc=%s" % (fp, fm))
+                log("ytcedar ended rc=%s ffmpeg_rc=%s" % (fp, fm))
                 break
             if not player.audio_logged and player.t0 and time.monotonic() - player.t0 > 8.0:
                 player.log_audio()
