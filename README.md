@@ -2,8 +2,9 @@
 
 Native Spruce YouTube app: PyUI front end (on-screen keyboard search,
 `yt-dlp ytsearch` thumbnail results) + **Cedar VE hardware H.264 decoding** on
-the A30's Allwinner video engine (`ytcedar`, lifted from Zandengoff's
-MiniFin-a30 port, SDL2/ALSA audio, direct `/dev/fb0` rotation). Search terms
+the A30's Allwinner video engine (`ytcedar`, lifted from
+[Zandengoff's MiniFin-a30 repo](https://github.com/Zandengoff/MiniFin-a30),
+SDL2/ALSA audio, direct `/dev/fb0` rotation). Search terms
 only, no Google login, caps at 480p H.264/AAC.
 
 **Status: working** (verified on hardware): launch YouTube from the Apps menu,
@@ -95,8 +96,8 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
 ## Credits
 
 - Cedar VE decode, `/dev/fb0` display and SDL audio backends are lifted from
-  **Zandengoff's MiniFin-a30 port** (https://github.com/Zandengoff/MiniFin-a30,
-  GPL-2.0-or-later) — see `ytcedar/README.md` for the exact provenance and the
+  **Zandengoff's [MiniFin-a30 repo](https://github.com/Zandengoff/MiniFin-a30)**
+  (GPL-2.0-or-later) — see `ytcedar/README.md` for the exact provenance and the
   Allwinner CedarX vendor libraries.
 - Related: https://github.com/dirtyjobs/moonlight-a30 (armhf build container
   reused for the player builds). Spruce is open source at

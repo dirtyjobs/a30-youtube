@@ -10,7 +10,7 @@ Allwinner **Cedar VE** (`/dev/cedar_dev` via CedarX `libvdecoder`, `libVE`,
 
 ## Provenance / licence
 
-Taken from **Zandengoff's MiniFin-a30 port** (github.com/Zandengoff/MiniFin-a30,
+Taken from **Zandengoff's [MiniFin-a30](https://github.com/Zandengoff/MiniFin-a30) repo** (
 `player/`), GPL-2.0-or-later — thanks for working out the A30 pieces:
 
 - `video_cedar.c`, `video_cedar.h` — Cedar decoder wrapper (one change here:
