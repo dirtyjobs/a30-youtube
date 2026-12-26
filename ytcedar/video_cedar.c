@@ -58,7 +58,6 @@ static int feed_au(CedarDec *d, const unsigned char *data, size_t len, int64_t p
     char *p0 = NULL, *p1 = NULL;
     int s0 = 0, s1 = 0;
     if (RequestVideoStreamBuffer(d->dec, (int)len, &p0, &s0, &p1, &s1, 0) != 0) {
-        plog("cedar: stream buffer full");
         return -1;
     }
     if ((size_t)(s0 + s1) < len) {

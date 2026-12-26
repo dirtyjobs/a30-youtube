@@ -246,6 +246,7 @@ int main(int argc, char **argv)
     CedarDec *cedar = NULL;
     pthread_t rthr, athr;
     int have_r = 0, have_a = 0;
+    int stall = 0;
     AudioArgs aa;
     memset(&aa, 0, sizeof aa);
 
@@ -351,14 +352,30 @@ int main(int argc, char **argv)
         double t0 = -1, v0 = 0;
         int64_t first_vpts = -1;
         AVPacket pkt;
+        int send_fails = 0;
         while (!g_stop && cedar) {
             if (!q_get(&c.vq, &pkt, &c.eof))
                 break;
             int64_t pts = -1;
             if (pkt.pts != AV_NOPTS_VALUE)
                 pts = av_rescale_q(pkt.pts, c.vst->time_base, AV_TIME_BASE_Q);
-            if (cedar_send(cedar, pkt.data, pkt.size, pts) < 0)
-                plog("ytcedar: cedar_send failed");
+            if (cedar_send(cedar, pkt.data, pkt.size, pts) < 0) {
+                /* The VE's input buffer is full and stays full: the decoder
+                 * has stopped consuming packets (seen after a Twitch ad
+                 * break, where the ad slate and the channel have different
+                 * SPS/resolution and the H.264 decoder wedges). Ask the app
+                 * for a fresh restart instead of looping forever. */
+                if (send_fails++ == 0)
+                    plog("ytcedar: cedar_send failed (input buffer full)");
+                if (send_fails >= 200) {
+                    plog("ytcedar: video stalled, requesting restart");
+                    stall = 1;
+                    g_stop = 1;
+                    break;
+                }
+            } else {
+                send_fails = 0;
+            }
             av_packet_unref(&pkt);
             AVFrame *vf = NULL;
             while (cedar_receive(cedar, &vf) > 0 && !g_stop) {
@@ -443,5 +460,5 @@ int main(int argc, char **argv)
         avcodec_free_context(&aa.actx);
     display_close(disp);
     avformat_close_input(&c.fc);
-    return 0;
+    return stall ? 4 : 0;
 }
