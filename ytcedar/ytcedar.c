@@ -354,6 +354,7 @@ int main(int argc, char **argv)
         AVPacket pkt;
         int send_fails = 0;
         double fail_t0 = 0;
+        int pkts_since_pic = 0;
         while (!g_stop && cedar) {
             if (!q_get(&c.vq, &pkt, &c.eof))
                 break;
@@ -382,10 +383,12 @@ int main(int argc, char **argv)
                 }
             } else {
                 send_fails = 0;
+                pkts_since_pic++;
             }
             av_packet_unref(&pkt);
             AVFrame *vf = NULL;
             while (cedar_receive(cedar, &vf) > 0 && !g_stop) {
+                pkts_since_pic = 0;
                 int64_t vp = cedar_pts(vf);
                 double vt = vp > 0 ? vp / 1e6 : -1.0;
                 int drop = 0;
@@ -426,6 +429,17 @@ int main(int argc, char **argv)
                 cedar_convert(cedar, vf, disp);
                 if (!drop)
                     display_present(disp);
+            }
+            /* Silent stall: the VE keeps accepting packets but emits no
+             * pictures (seen after a Twitch ad break, older firmware state).
+             * ~60 packets is ~2 s at 30 fps; pause-safe (nothing is counted
+             * while SIGSTOPped). */
+            if (pkts_since_pic >= 60) {
+                plog("ytcedar: no video frames for %d packets, requesting restart",
+                     pkts_since_pic);
+                stall = 1;
+                g_stop = 1;
+                break;
             }
         }
     }

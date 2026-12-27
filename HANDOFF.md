@@ -227,12 +227,12 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   `libs/` was renamed `.bundled` for the volume fix; verified moonlight 2.7.1
   still loads and prints usage with the system libasound (only the harmless
   "no version information available" warning).
-- Releases: latest is `dist/YouTubeA30-Spruce470-v1.9.zip` (GitHub release
-  v1.9) — zip root has `App/YouTubeA30/…` + README.md; extract to SD root on
+- Releases: latest is `dist/YouTubeA30-Spruce470-v1.10.zip` (GitHub release
+  v1.10) — zip root has `App/YouTubeA30/…` + README.md; extract to SD root on
   another A30 (Spruce 4.7.0), reboot. v1.0–v1.3 shipped ffplay; v1.4 shipped
   ytcedar v1 (stuttered — superseded); v1.5+ has the threaded ytcedar. v1.8
-  was the first with the two 2026-12-26 ytcedar fixes; v1.9 shortens the
-  stall detect to 0.8 s. Install from v1.5 or later.
+  was the first with the two 2026-12-26 ytcedar fixes; v1.9/1.10 shorten the
+  stall detect to 0.8 s and add the silent-stall (no frames) watchdog. Install from v1.5 or later.
 - Build host Cybertron: container `mlbuild` (`podman exec mlbuild …`).
   ytcedar: source `~/build/moonlight-a30/src/ytcedar/` (build command in
   `ytcedar/README.md`), out `~/build/moonlight-a30/out/bin/ytcedar`, built
@@ -258,10 +258,14 @@ Both bugs were in ytcedar's shared code and fixed here:
   plays on. ytcedar now exits 4 after 200 consecutive send failures (or 0.8 s
   once 10 failures have accumulated; packets arrive at frame rate, so 200
   alone was ~7 s), log `ytcedar: video stalled, requesting restart`, instead
-  of looping; the per-packet "stream buffer full" log is gone. YouTube has no
-  mid-stream discontinuities, so the YouTube app just ends playback on rc=4.
+  of looping; the per-packet "stream buffer full" log is gone. A second,
+  silent variant keeps ACCEPTING packets with no pictures until the 8 MB VE
+  input buffer fills (~43 s measured); a watchdog now also exits 4 when 60
+  packets arrive without a decoded frame (~2 s, pause-safe, log `no video
+  frames for 60 packets`). YouTube has no mid-stream discontinuities, so the
+  YouTube app just ends playback on rc=4.
 
-Rebuilt binary sha256 `41a7f7f94bee256a0128487624519465372cfd921cd49ef365a1a87760e6b86a`
+Rebuilt binary sha256 `96bca74d06db94d6710dd52905c95f80aaf3cd796302deddbd0cda5076824ccb`
 (in `App/YouTubeA30/bin/ytcedar` and, on this device, also in
 `App/TwitchA30/bin/ytcedar`).
 
