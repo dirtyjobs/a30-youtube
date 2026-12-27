@@ -1,19 +1,23 @@
 # HANDOFF — a30-youtube
 
-_Last updated 2026-12-26 late night. Working app on the device: Apps menu → YouTube →
-on-screen keyboard search → thumbnail result rows (4 visible: 160×90 thumb left,
-title/channel/duration right; thumbs load in the background and cache in
-App/YouTubeA30/thumbs/; last row `>> More results (page N)`) → video plays full
-screen with sound. Controls, all confirmed working: A pause/resume, B back to the results grid,
-D-pad L/R seek ±10 s (buffering frame while restarting), top volume rockers
-(Spruce's watchdog → `Soft Volume Master`, audible after the bundled libasound
-shadowing was removed — see Volume). The volume OSD bar was removed again
-(freeze per press was not welcome). User-verified: thumbnails work._
+_Last updated 2026-12-27. Working app on the device (v1.17): Apps menu →
+YouTube → home list (`Search...`, `Search channels...`, `Quality: ...`, then the
+`Recent searches:` / `Recent channels:` sections) → innertube video search or
+channel search → thumbnail result rows (4 visible: 160×90 thumb left, one-line
+title + 18 px dim `channel · duration` line right; thumbs load in the
+background and cache in App/YouTubeA30/thumbs/; last row `>> More results
+(page N)`) → video plays full screen with sound. Controls, all confirmed
+working: A pause/resume, B back to the results grid, D-pad L/R seek ±10 s
+(buffering frame while restarting), top volume rockers (Spruce's watchdog →
+`Soft Volume Master`). The volume OSD bar was removed again (freeze per press
+was not welcome). User-verified: thumbnails, channel search, the grid rows and
+the recent sections._
 
 ## What this is
 
 A native Spruce YouTube app for the **Miyoo A30 on Spruce 4.7.0**: PyUI-native
-front end (`pyuiEntry`, PyUI's on-screen keyboard, `yt-dlp ytsearch`) + armhf
+front end (`pyuiEntry`, PyUI's on-screen keyboard; innertube search / channel
+search via Spruce's curl, `yt-dlp` as fallback) + armhf
 **ytcedar** (Cedar VE hardware H.264 decode, FFmpeg 3.2 demux, Spruce SDL2 +
 ALSA; `ytcedar/`), H.264/AAC at 144p-480p (home Quality row, default 480p).
 
@@ -35,12 +39,17 @@ packaging patterns).
    via `OnScreenKeyboard().get_input("Search YouTube")` / `"Search channels"`. The Quality row opens
    a picker (144p / 240p / 360p / 480p) saved to `quality.txt`; player.py reads
    the same file on re-resolve.
-3. `yt-dlp --flat-playlist -J "ytsearch12:<terms>"` (~17 s).
-4. Results list → pick → `yt-dlp -g -f
+3. Video search: innertube `search` via Spruce's curl (~1 s, ~20 rows);
+   `Search channels...` → 20 channels (`search` with the channel filter) → A
+   → that channel's Videos tab (`browse`, 30 per page with a continuation
+   cursor). Fallbacks: warm `ytworker.py` → one-shot
+   `yt-dlp --flat-playlist -J "ytsearch12:<terms>"` (~15-17 s).
+4. Results grid → pick → `yresolve.py` (innertube `player`, ~1.5 s) else
+   `ytworker.py` (~7 s) else `yt-dlp -g -f
    "bv*[height<=N][ext=mp4][vcodec^=avc1]+ba[ext=m4a]"` (N = quality.txt,
-   default 480; ~16-70 s) → two URLs
-   to `/tmp/yt_play.txt` → `sh /mnt/SDCARD/App/YouTubeA30/play.sh`.
-   `/tmp/cmd_to_run.sh` → `Display.deinit_display(); os.sync(); os._exit(0)`.
+   default 480) → two URLs to `/tmp/yt_play.txt` →
+   `sh /mnt/SDCARD/App/YouTubeA30/play.sh`. `/tmp/cmd_to_run.sh` →
+   `Display.deinit_display(); os.sync(); os._exit(0)`.
 5. `principal.sh` runs `play.sh` → `exec player.py` (the controller, see below).
    When the player ends (B, or the stream ending) it starts `resume_ui.py`
    detached and exits; PyUI restarts on the Apps menu with YouTube still
@@ -60,8 +69,10 @@ packaging patterns).
 **Decoder (since v1.4):** the audio/video child is `bin/ytcedar` (sources in
 `ytcedar/`, lifted from Zandengoff's MiniFin-a30 port, GPL-2.0-or-later):
 Cedar VE hardware H.264 decode through `/dev/cedar_dev` (CedarX libvdecoder/
-libVE/libvideoengine/libawh264 in `lib/`), CPU compose + 90° CCW rotation to
-`/dev/fb0`, AAC via libavcodec 3.2 + swresample → SDL2 ALSA queue (~100 ms);
+libVE/libvideoengine/libawh264 in `lib/`), NEON NV21→BGRA + 90° CCW rotation
+straight into the `/dev/fb0` page (`display_present_nv21`, since 2026-12-27;
+before that: CPU compose + tile rotation), AAC via libavcodec 3.2 + swresample
+→ SDL2 ALSA queue (~100 ms);
 no pad handling (player.py still owns the pad: SIGSTOP pause, SIGTERM =
 graceful stop for seek/quit restarts). It reads the same MPEG-TS pipe from
 Spruce's ffmpeg that ffplay used. `bin/ffplay` (the FFmpeg 3.2.18 build) is no
@@ -185,13 +196,18 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   the A30 has 3.10). No JS runtime needed for the visionos formats used; bellard
   quickjs 2025-04-26 builds but its EJS solver fails (`TypeError: not a
   function`, 191 s) — `bin/qjs` is that abandoned experiment.
-- **googlevideo 403s**: a 3-hour video's URL returned 403 to ffmpeg on the
-  device while the same video worked from Box (`yt-dlp` 2026.10.21 + ffmpeg
-  7.1); device probing of that URL turned into 403 for all requests. Also one
-  run died at start (`ytcedar rc=-8 ffmpeg_rc=8`) — ffmpeg failed to open and
-  the player FPEs on the dead pipe. player.py now retries the start once.
-  Hypothesis: long/large files + device's ffmpeg (N-71064 static) or edge
-  behaviour — unresolved.
+- **googlevideo 403s**: 2026-12-26: a 3-hour video's URL returned 403 to
+  ffmpeg on the device while the same video worked from Box (unresolved).
+  2026-12-27 update: the recurring case is client-dependent — URLs minted
+  through the **IOS** client answer a *bounded* range (`Range: bytes=0-1023`
+  → 206) but 403 ffmpeg's open-ended `Range: bytes=0-` (and sometimes carry
+  `rwd=1`); VISIONOS-client URLs usually play but now and then 403 the same
+  way. `yresolve.py` still rotates VISIONOS → IOS and does not probe URLs
+  (a probe + VISIONOS-only tweak was tried and reverted); when a start fails
+  `player.py` logs `start failed, re-resolving` and the retry normally clears
+  it. Also: when ffmpeg fails to open, ytcedar gets an empty pipe and dies
+  with SIGFPE (`ytcedar_rc=-8 ffmpeg_rc=8`) — the player retries the start,
+  so it is harmless, just noisy.
 - **ffplay 3.2 has no joystick support**; patched (gamepad pause/quit/seek/vol)
   — historical: the app runs ytcedar now and player.py owns the pad; the
   `FFPLAY_NOGAMEPAD=1` guard from that patch is no longer set.
@@ -220,6 +236,9 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   - `player.py`, `play.sh`, `resume_ui.py` — playback controller + return-to-grid
     helper (STREAM constant = APP_DIR; logs youtube.log / ytmux.log /
     ytcedar.log / youtube-ui.log live here too)
+  - `yresolve.py` — direct resolve via the innertube `player` call (urllib;
+    no yt-dlp import)
+  - `ytworker.py` — warm yt-dlp worker process (JSON lines: ping/search/resolve)
   - `bin/ytcedar` — Cedar VE player (11.3 MB; sources in `ytcedar/`)
   - `lib/` — 15 shared libs: libX11, libXau, libXdmcp, libXext, libXv, libbsd,
     libgcc_s, libsndio, libxcb, libxcb-shape, libxcb-xfixes (the FFmpeg-3.2
@@ -234,14 +253,19 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   `libs/` was renamed `.bundled` for the volume fix; verified moonlight 2.7.1
   still loads and prints usage with the system libasound (only the harmless
   "no version information available" warning).
-- Releases: latest is `dist/YouTubeA30-Spruce470-v1.12.zip` (GitHub release
-  v1.12) — zip root has `App/YouTubeA30/…` + README.md; extract to SD root on
+- Releases: latest is `dist/YouTubeA30-Spruce470-v1.17.zip` (GitHub release
+  v1.17) — zip root has `App/YouTubeA30/…` + README.md; extract to SD root on
   another A30 (Spruce 4.7.0), reboot. v1.0–v1.3 shipped ffplay; v1.4 shipped
   ytcedar v1 (stuttered — superseded); v1.5+ has the threaded ytcedar. v1.8
   was the first with the two 2026-12-26 ytcedar fixes; v1.9/1.10 shorten the
   stall detect to 0.8 s and add the silent-stall (no frames) watchdog; v1.11
-  adds the home-list Quality picker (144p-480p), v1.12 refreshes docs.
-  Install from v1.5 or later.
+  adds the home-list Quality picker (144p-480p); v1.12 docs; v1.13 NEON draw
+  path (`display_present_nv21`) + restart at position on ytcedar exit 4;
+  v1.14 direct search/resolve (`yresolve.py`, warm `ytworker.py`); v1.15
+  channel search + Twitch-style grid rows; v1.16 `Recent searches:` /
+  `Recent channels:` sections; v1.17 new `bin/ytcedar` (valid picture
+  rectangle — no green/smeared right edge at 144p/240p). Install from v1.5 or
+  later.
 - Build host Cybertron: container `mlbuild` (`podman exec mlbuild …`).
   ytcedar: source `~/build/moonlight-a30/src/ytcedar/` (build command in
   `ytcedar/README.md`), out `~/build/moonlight-a30/out/bin/ytcedar`, built
@@ -274,8 +298,10 @@ Both bugs were in ytcedar's shared code and fixed here:
   frames for 60 packets`). YouTube has no mid-stream discontinuities, so the
   YouTube app just ends playback on rc=4.
 
-Rebuilt binary sha256 `96bca74d06db94d6710dd52905c95f80aaf3cd796302deddbd0cda5076824ccb`
-(in `App/YouTubeA30/bin/ytcedar` and, on this device, also in
+At the time the rebuilt binary was sha256
+`96bca74d06db94d6710dd52905c95f80aaf3cd796302deddbd0cda5076824ccb` (later
+rebuilds superseded it — current `bin/ytcedar` is sha256 `8f0e09e2…`, see the
+2026-12-27 sections below; it sits in both `App/YouTubeA30/bin/ytcedar` and
 `App/TwitchA30/bin/ytcedar`).
 
 ## 2026-12-27: NEON draw path; restart on stall; prof switch
@@ -301,7 +327,7 @@ Rebuilt binary sha256 `96bca74d06db94d6710dd52905c95f80aaf3cd796302deddbd0cda507
 - `prof.c`/`prof.h` added to the build (dormant unless `YTCEDAR_PROF=1`).
 - Backup of the previous binary on the device: `/mnt/SDCARD/.bench/ytcedar.old`.
 
-## 2026-12-27: direct YouTube resolve/search (trial, uncommitted release)
+## 2026-12-27: direct YouTube resolve/search (released as v1.14)
 
 - **Search** (`youtube_a30.py` `_search` → `_direct_search`): POST
   `youtubei/v1/search` (WEB client, Chrome UA) through Spruce's curl, walk
@@ -410,7 +436,7 @@ Rebuilt binary sha256 `96bca74d06db94d6710dd52905c95f80aaf3cd796302deddbd0cda507
   resolve; player re-resolve fixes it (log: `start failed, re-resolving`).
 - Long-video 403 (see Gotchas).
 - Idle shutdown during long playback: long_task.sh is used; untested for 40+ min.
-- Package as a release: DONE (GitHub releases up to v1.12); repo public since
+- Package as a release: DONE (GitHub releases up to v1.17); repo public since
   2026-12-25.
 - Upstream: report the a30-system.json clobbering race to spruceOS.
 - Memory bank `homelab/miyoo-a30.md` needs refreshing (edit on Box + sync.sh).

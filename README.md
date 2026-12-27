@@ -1,11 +1,12 @@
 # YouTube for the Miyoo A30 (Spruce 4.7.0)
 
-Native Spruce YouTube app: PyUI front end (on-screen keyboard search,
-`yt-dlp ytsearch` thumbnail results) + **Cedar VE hardware H.264 decoding** on
-the A30's Allwinner video engine (`ytcedar`, lifted from
+Native Spruce YouTube app: PyUI front end (on-screen keyboard video search
+and channel search over YouTube's innertube API, `yt-dlp` as the fallback;
+thumbnail result grids) + **Cedar VE hardware H.264 decoding** on the A30's
+Allwinner video engine (`ytcedar`, lifted from
 [Zandengoff's MiniFin-a30 repo](https://github.com/Zandengoff/MiniFin-a30),
-SDL2/ALSA audio, direct `/dev/fb0` rotation). Search terms
-only, no Google login, H.264/AAC at 144p-480p (home Quality row, default 480p).
+SDL2/ALSA audio, direct `/dev/fb0` rotation). Search only, no Google login,
+H.264/AAC at 144p-480p (home Quality row, default 480p).
 
 **Status: working** (verified on hardware): launch YouTube from the Apps menu,
 search, browse thumbnail rows, pick a result — the video plays full screen with
@@ -19,6 +20,7 @@ sound and the pad controls everything.
 | Video | Volume rockers | Spruce's `Soft Volume Master` (1 step = 5%; hold repeats) |
 | Results | A | play the selected video / load the next page on the page row |
 | Results | B | back to the search screen |
+| Home | A on `Search…` | type a search term → results grid (`channel · duration` line under each title, `>> More results (page N)` at the end) |
 | Home | A on `Search channels…` | type a channel name → channel list (name · subscribers) → A → that channel's Videos grid (A plays) |
 | Home | A on `Quality: …` | quality picker: 144p / 240p / 360p / 480p (saved in `quality.txt`, default 480p) |
 | Home | A on a recent row | re-runs that search (video term from `Recent searches:`, channel term from `Recent channels:`) |
@@ -42,6 +44,8 @@ App/YouTubeA30/
   youtube_a30.py               search / thumbnail grid / handoff inside PyUI
   player.py  play.sh           playback controller (runs after PyUI exits)
   resume_ui.py                 brings the app back to the results grid after a video
+  yresolve.py                  direct resolve via the innertube player call (no yt-dlp start-up)
+  ytworker.py                  warm yt-dlp worker (search/resolve fallback)
   bin/ytcedar                  Cedar VE player (hardware H.264 decode, fb0 + ALSA)
   lib/                         shared libs: X/xcb, CedarX (libvdecoder, libVE,
                                libvideoengine, libawh264)
@@ -52,6 +56,7 @@ App/YouTubeA30/
 It uses Spruce's own `spruce/bin/ffmpeg`, `spruce/bin/python/bin/python3.10`,
 SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
 (`Soft Volume Master`). At runtime it also creates `thumbs/` (thumbnail cache),
+`recent.txt` / `recent_channels.txt` (recent search terms), `quality.txt`,
 `a30-system.good.json` and some `*.log` files inside the same folder.
 
 ## How it works
@@ -60,16 +65,19 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
   Spruce's curl answers in ~1 s (page 1, ~20 results); a warm `ytworker.py`
   process (imports yt-dlp once when the app opens; ~9 s per search, ~7 s per
   resolve) is the next fallback, and the one-shot `yt-dlp` subprocess (~15 s
-  search / ~17 s resolve) the last one. Page 2+ still goes through yt-dlp's
-  `ytsearch(N*12)`.
+  search / ~17 s resolve) the last one. `>> More results (page N)` re-asks
+  with a larger count (`ytsearch(N*12)` in the fallbacks; the innertube
+  endpoint itself only carries ~20 rows).
 - Results are 4 rows of thumbnail + text (thumb 160×90 from
   `i.ytimg.com/.../mqdefault.jpg`, title on one line, a smaller dim
   `channel · duration` line under it, the whole block fitted inside the row
   and centred — the same layout the Twitch app's grid uses, so the selection
-  outline never crosses the text). Thumbnails download in the background as you scroll (placeholders
-  first) and are cached in `App/YouTubeA30/thumbs/<id>.jpg`. The last row is
-  `>> More results (page N)` — it re-queries `ytsearch(N*12)` and appends the
-  next 12 entries (each page costs a bit more, the list is re-fetched).
+  outline never crosses the text). Thumbnails download in the background as
+  you scroll (placeholders first) and are cached in
+  `App/YouTubeA30/thumbs/<id>.jpg`. The last row is `>> More results
+  (page N)` — for a video search it re-asks with a larger count and appends
+  the next 12 entries; for a channel it asks YouTube's continuation cursor
+  for the next 30 and hides the row when the cursor runs out.
 - Home list: `Search...`, `Search channels...`, `Quality: ...`, then two dim
   headed sections — `Recent searches:` (video terms, `recent.txt`) and
   `Recent channels:` (channel terms, `recent_channels.txt`), 5 each, newest
@@ -89,8 +97,11 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
   (innertube `player`, ~1.5 s when YouTube's bot check lets it through) →
   `ytworker.py` (~7 s) → `yt-dlp` subprocess. YouTube's check is flaky
   ("Sign in to confirm you're not a bot"): the direct path needs a session
-  from `sw.js_data` and client rotation, the worker retries with the
-  `visionos` client, and both fall through to yt-dlp.
+  from `sw.js_data` and retries across the VISIONOS/IOS clients, the worker
+  retries with the `visionos` client, and both fall through to yt-dlp. When
+  only the IOS client answers, googlevideo tends to 403 the URLs ffmpeg
+  fetches (`Range: bytes=0-`), which shows up as "start failed, re-resolving"
+  — the retry clears it (see HANDOFF Gotchas).
 - The decoder pads frames to macroblocks; `ytcedar` presents only the valid
   rectangle (`nRightOffset`/`nBottomOffset`), so 144p/240p (and 160p on Twitch)
   no longer show the green padding column on the right.
@@ -120,7 +131,7 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
 ## Repo layout
 
 - `device/YouTubeA30/` — the app sources (`youtube_a30.py`, `player.py`,
-  `resume_ui.py`, `play.sh`, assets)
+  `resume_ui.py`, `yresolve.py`, `ytworker.py`, `play.sh`, assets)
 - `ytcedar/` — the Cedar VE player sources + provenance/build notes
   (`ytcedar/README.md`)
 - `patches/` — historical ffplay patches (the old CPU decoder, no longer used)
