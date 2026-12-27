@@ -28,8 +28,11 @@ packaging patterns).
 
 1. Apps menu → **YouTube** (`/mnt/SDCARD/App/YouTubeA30/`, `pyuiEntry:
    youtube_a30:run`; PyUI unloads it on return).
-2. Home: `Search...`, `Quality: 480p`, + last 5 searches (`recent.txt`). OSK
-   via `OnScreenKeyboard().get_input("Search YouTube")`. The Quality row opens
+2. Home: `Search...`, `Search channels...`, `Quality: ...`, then the dim
+   sections `Recent searches:` (last 5 video search terms, `recent.txt`) and
+   `Recent channels:` (last 5 channel search terms, `recent_channels.txt`);
+   headings carry the `\x01` HDR prefix and `_step()` skips them. OSK
+   via `OnScreenKeyboard().get_input("Search YouTube")` / `"Search channels"`. The Quality row opens
    a picker (144p / 240p / 360p / 480p) saved to `quality.txt`; player.py reads
    the same file on re-resolve.
 3. `yt-dlp --flat-playlist -J "ytsearch12:<terms>"` (~17 s).
@@ -223,7 +226,7 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
     deps carried over from ffplay) + libvdecoder, libVE, libvideoengine,
     libawh264 (CedarX). SDL2/z/png come from `spruce/a30/sdl2`, alsa from the
     system. This device also still has the unused `bin/ffplay`.
-  - `yt-dlp` (2026.10.21), `buffering.raw`, `recent.txt` (user data),
+  - `yt-dlp` (2026.10.21), `buffering.raw`, `recent.txt` + `recent_channels.txt` (user data),
     `quality.txt` (created by the Quality row: 144/240/360/480, default 480)
 - `/mnt/SDCARD/stream/` is **MoonlightA30's directory** (its `launch.sh` uses
   `$DIR/bin/moonlight`, `$DIR/libs` 36 MB bundle, keys, rotate.txt,
@@ -338,7 +341,10 @@ Rebuilt binary sha256 `96bca74d06db94d6710dd52905c95f80aaf3cd796302deddbd0cda507
 
 ## 2026-12-27: channel search + Twitch-style grid rows
 
-- Home rows: `Search...`, `Search channels...`, `Quality: ...` + recents.
+- Home rows: `Search...`, `Search channels...`, `Quality: ...` + recents;
+  since v1.16 two sections: `Recent searches:` (recent.txt) and
+  `Recent channels:` (recent_channels.txt, saved when a channel search
+  succeeds), both max 5 newest-first, headers skipped by `_step`.
 - Channel search = innertube `search` with `params: EgIQAg==` (channel
   filter) via curl, 0.5-0.7 s, 20 channels (`_channel_search`): channelRenderer
   channelId + title; `videoCountText` = "15.8M subscribers",

@@ -21,6 +21,7 @@ sound and the pad controls everything.
 | Results | B | back to the search screen |
 | Home | A on `Search channels…` | type a channel name → channel list (name · subscribers) → A → that channel's Videos grid (A plays) |
 | Home | A on `Quality: …` | quality picker: 144p / 240p / 360p / 480p (saved in `quality.txt`, default 480p) |
+| Home | A on a recent row | re-runs that search (video term from `Recent searches:`, channel term from `Recent channels:`) |
 | Home | B | leave the app |
 
 ## Install
@@ -29,7 +30,7 @@ Requires **Spruce 4.7.0 on a Miyoo A30**. No file editing, no SSH.
 
 1. Download the latest zip from
    [Releases](https://github.com/dirtyjobs/a30-youtube/releases/latest)
-   (`YouTubeA30-Spruce470-v1.15.zip`).
+   (`YouTubeA30-Spruce470-v1.16.zip`).
 2. Extract it onto the root of the SD card → `/mnt/SDCARD/App/YouTubeA30/…`.
 3. Reboot (or leave and re-enter PyUI). **YouTube** is in the Apps menu.
 
@@ -69,6 +70,10 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
   first) and are cached in `App/YouTubeA30/thumbs/<id>.jpg`. The last row is
   `>> More results (page N)` — it re-queries `ytsearch(N*12)` and appends the
   next 12 entries (each page costs a bit more, the list is re-fetched).
+- Home list: `Search...`, `Search channels...`, `Quality: ...`, then two dim
+  headed sections — `Recent searches:` (video terms, `recent.txt`) and
+  `Recent channels:` (channel terms, `recent_channels.txt`), 5 each, newest
+  first; the cursor skips the headings.
 - `Search channels…` (home row 1): innertube search with the channel filter
   (`params: EgIQAg==`, ~0.5-0.7 s) → up to 20 channels (`channelRenderer`:
   name + subscriber count) → A on one opens its Videos tab via innertube

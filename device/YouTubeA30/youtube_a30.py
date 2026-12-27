@@ -31,6 +31,8 @@ PY = "/mnt/SDCARD/spruce/bin/python/bin/python3.10"
 APP_DIR = "/mnt/SDCARD/App/YouTubeA30"
 YTDLP = APP_DIR + "/yt-dlp"
 RECENT_FILE = APP_DIR + "/recent.txt"
+RECENT_CH_FILE = APP_DIR + "/recent_channels.txt"
+HDR = "\x01"           # prefix of a non-selectable home-list section header
 LOG_FILE = APP_DIR + "/youtube-ui.log"
 PLAY_FILE = "/tmp/yt_play.txt"
 CMD_FILE = "/tmp/cmd_to_run.sh"
@@ -166,6 +168,35 @@ def _save_recent(term):
             f.write("\n".join(terms[:MAX_RECENT]) + "\n")
     except OSError:
         pass
+
+
+def _load_recent_ch():
+    try:
+        with open(RECENT_CH_FILE) as f:
+            return [l.strip() for l in f if l.strip()][:MAX_RECENT]
+    except OSError:
+        return []
+
+
+def _save_recent_ch(term):
+    terms = [term] + [t for t in _load_recent_ch() if t != term]
+    try:
+        with open(RECENT_CH_FILE, "w") as f:
+            f.write("\n".join(terms[:MAX_RECENT]) + "\n")
+    except OSError:
+        pass
+
+
+def _step(rows, i, d):
+    """Move selection by d, skipping section headers, wrapping around."""
+    n = len(rows)
+    if n <= 0:
+        return 0
+    for _ in range(n):
+        i = (i + d) % n
+        if not str(rows[i]).startswith(HDR):
+            return i
+    return 0
 
 
 class _Thumbs:
@@ -322,6 +353,14 @@ class _Ui:
         y = self.top + 4
         last = min(len(rows), top_idx + self.visible)
         for i in range(top_idx, last):
+            if str(rows[i]).startswith(HDR):
+                Display.render_text(
+                    text=self.cut("  " + str(rows[i])[1:], "  "), x=6, y=y,
+                    color=_dim(Theme.text_color(FontPurpose.LIST), 0.58),
+                    purpose=FontPurpose.LIST,
+                    render_mode=RenderMode.TOP_LEFT_ALIGNED)
+                y += self.row_h
+                continue
             selected = (i == sel)
             color = (Theme.text_color_selected(FontPurpose.LIST) if selected
                      else Theme.text_color(FontPurpose.LIST))
@@ -865,11 +904,8 @@ def _quality_flow(ui):
         top_idx = ui.scroll(sel, top_idx)
 
 
-def _choose_channel(ui):
-    """Channel search: OSK -> channel list -> pick. Returns (name, cid) | None."""
-    term = (OnScreenKeyboard().get_input("Search channels", starting_text="") or "").strip()
-    if not term:
-        return None
+def _choose_channel(ui, term):
+    """Channel list for a search term -> pick. Returns (name, cid) | None."""
     ui.message("YouTube", "Searching channels...", ui.cut(term))
     _log("channel search %r" % term)
     try:
@@ -884,6 +920,7 @@ def _choose_channel(ui):
         ui.message("YouTube", "No channels", ui.cut(term))
         time.sleep(2.5)
         return None
+    _save_recent_ch(term)
     labels = [c["name"] + (" · " + c["sub"] if c["sub"] else "") for c in chans]
     sel, top_idx = 0, 0
     while True:
@@ -904,14 +941,33 @@ def _choose_channel(ui):
         top_idx = ui.scroll(sel, top_idx)
 
 
+def _home_rows():
+    """Home list: 3 fixed rows, then a dim 'Recent searches:' section (video
+    searches) and a dim 'Recent channels:' section (channel searches).
+    Returns (rows, v_idx, c_idx); the maps give the term for a recent row."""
+    rows = ["Search...", "Search channels...",
+            "Quality: " + _quality_label(_load_quality())]
+    v_idx, c_idx = {}, {}
+    vrec = _load_recent()
+    if vrec:
+        rows.append(HDR + "Recent searches:")
+        for t in vrec:
+            v_idx[len(rows)] = t
+            rows.append(t)
+    crec = _load_recent_ch()
+    if crec:
+        rows.append(HDR + "Recent channels:")
+        for t in crec:
+            c_idx[len(rows)] = t
+            rows.append(t)
+    return rows, v_idx, c_idx
+
+
 def _choose_search(ui):
     """Home list -> keyboard search, channel search, quality or a recent term.
     Returns ("search", term, rows) | ("chan", channel, cid, rows, cursor) | None."""
     while True:
-        recent = _load_recent()
-        rows = (["Search...", "Search channels...",
-                 "Quality: " + _quality_label(_load_quality())]
-                + recent)
+        rows, v_idx, c_idx = _home_rows()
         sel, top_idx = 0, 0
         what, term = None, None
         while True:
@@ -923,26 +979,32 @@ def _choose_search(ui):
             if inp == ControllerInput.B:
                 return None
             if inp == ControllerInput.DPAD_UP:
-                sel = len(rows) - 1 if sel <= 0 else sel - 1
+                sel = _step(rows, sel, -1)
             elif inp == ControllerInput.DPAD_DOWN:
-                sel = 0 if sel >= len(rows) - 1 else sel + 1
+                sel = _step(rows, sel, 1)
             elif inp == ControllerInput.A:
                 if sel == 0:
                     term = OnScreenKeyboard().get_input("Search YouTube", starting_text="")
                     what = "search"
                 elif sel == 1:
+                    term = OnScreenKeyboard().get_input("Search channels", starting_text="")
                     what = "chan"
                 elif sel == 2:
                     _quality_flow(ui)
                     break
+                elif sel in v_idx:
+                    term, what = v_idx[sel], "search"
+                elif sel in c_idx:
+                    term, what = c_idx[sel], "chan"
                 else:
-                    term = rows[sel]
-                    what = "search"
+                    break
                 term = (term or "").strip()
                 break
             top_idx = ui.scroll(sel, top_idx)
         if what == "chan":
-            picked = _choose_channel(ui)
+            if not term:
+                continue
+            picked = _choose_channel(ui, term)
             if not picked:
                 continue
             name, cid = picked
@@ -962,7 +1024,7 @@ def _choose_search(ui):
                 time.sleep(2.5)
                 continue
             return ("chan", name, cid, ch_rows, (res or {}).get("cursor"))
-        if not term or what != "search":
+        if what != "search" or not term:
             continue
         _save_recent(term)
         ui.message("YouTube", "Searching...", ui.cut(term))
