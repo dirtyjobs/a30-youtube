@@ -19,6 +19,7 @@ sound and the pad controls everything.
 | Video | Volume rockers | Spruce's `Soft Volume Master` (1 step = 5%; hold repeats) |
 | Results | A | play the selected video / load the next page on the page row |
 | Results | B | back to the search screen |
+| Home | A on `Quality: …` | quality picker: 144p / 240p / 360p / 480p (saved in `quality.txt`, default 480p) |
 | Home | B | leave the app |
 
 ## Install
@@ -61,7 +62,8 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
   `>> More results (page N)` — it re-queries `ytsearch(N*12)` and appends the
   next 12 entries (each page costs a bit more, the list is re-fetched).
 - Picking a result saves the grid state (`/tmp/yt_resume.json`) and resolves
-  `bv*[height<=480][ext=mp4][vcodec^=avc1]+ba[ext=m4a]` to two URLs, written to
+  `bv*[height<=N][ext=mp4][vcodec^=avc1]+ba[ext=m4a]` (N from `quality.txt`,
+  144–480, default 480) to two URLs, written to
   `/tmp/yt_play.txt`, and asks Spruce for a handoff through `/tmp/cmd_to_run.sh`.
 - `player.py` runs Spruce's static `ffmpeg` to mux both URLs into MPEG-TS on a
   pipe → `bin/ytcedar` demuxes it, decodes H.264 on the Cedar VE, scales/rotates

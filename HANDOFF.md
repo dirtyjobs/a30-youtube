@@ -28,12 +28,15 @@ packaging patterns).
 
 1. Apps menu → **YouTube** (`/mnt/SDCARD/App/YouTubeA30/`, `pyuiEntry:
    youtube_a30:run`; PyUI unloads it on return).
-2. Home: `Search...` + last 5 searches (`recent.txt`). OSK via
-   `OnScreenKeyboard().get_input("Search YouTube")`.
+2. Home: `Search...`, `Quality: 480p`, + last 5 searches (`recent.txt`). OSK
+   via `OnScreenKeyboard().get_input("Search YouTube")`. The Quality row opens
+   a picker (144p / 240p / 360p / 480p) saved to `quality.txt`; player.py reads
+   the same file on re-resolve.
 3. `yt-dlp --flat-playlist -J "ytsearch12:<terms>"` (~17 s).
 4. Results list → pick → `yt-dlp -g -f
-   "bv*[height<=480][ext=mp4][vcodec^=avc1]+ba[ext=m4a]"` (~16-70 s) → two URLs
-   to `/tmp/yt_play.txt` → `sh /mnt/SDCARD/App/YouTubeA30/play.sh` written to
+   "bv*[height<=N][ext=mp4][vcodec^=avc1]+ba[ext=m4a]"` (N = quality.txt,
+   default 480; ~16-70 s) → two URLs
+   to `/tmp/yt_play.txt` → `sh /mnt/SDCARD/App/YouTubeA30/play.sh`.
    `/tmp/cmd_to_run.sh` → `Display.deinit_display(); os.sync(); os._exit(0)`.
 5. `principal.sh` runs `play.sh` → `exec player.py` (the controller, see below).
    When the player ends (B, or the stream ending) it starts `resume_ui.py`

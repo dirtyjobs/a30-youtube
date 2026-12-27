@@ -39,7 +39,8 @@ RESUME_FILE = "/tmp/yt_resume.json"
 MARKER = "/tmp/yt_opened"
 
 # h264 only (the A33 has no AV1 decoder), <=480p video + m4a audio
-FORMAT = "bv*[height<=480][ext=mp4][vcodec^=avc1]+ba[ext=m4a]"
+QUALITY_FILE = APP_DIR + "/quality.txt"
+QUALITIES = [(144, "144p"), (240, "240p"), (360, "360p"), (480, "480p")]
 RESULTS = 12
 MAX_RECENT = 5
 SEARCH_TIMEOUT = 180
@@ -90,6 +91,37 @@ def _ytdlp(args, timeout):
     return subprocess.run([PY, YTDLP, "--no-warnings"] + args,
                           capture_output=True, text=True, timeout=timeout,
                           env=_env(), cwd=APP_DIR)
+
+
+def _format_for(height):
+    return "bv*[height<=%d][ext=mp4][vcodec^=avc1]+ba[ext=m4a]" % height
+
+
+def _load_quality():
+    """Saved video height from quality.txt (144/240/360/480), default 480."""
+    try:
+        with open(QUALITY_FILE) as f:
+            n = int(f.read().strip())
+        if any(n == q for q, _ in QUALITIES):
+            return n
+    except Exception:
+        pass
+    return 480
+
+
+def _save_quality(n):
+    try:
+        with open(QUALITY_FILE, "w") as f:
+            f.write("%d\n" % n)
+    except OSError:
+        pass
+
+
+def _quality_label(n):
+    for q, label in QUALITIES:
+        if q == n:
+            return label
+    return "%dp" % n
 
 
 def _fmt_duration(secs):
@@ -400,7 +432,8 @@ def _search_page(term, page):
 
 
 def _resolve(vid):
-    p = _ytdlp(["-g", "-f", FORMAT, "https://www.youtube.com/watch?v=" + vid], RESOLVE_TIMEOUT)
+    p = _ytdlp(["-g", "-f", _format_for(_load_quality()),
+                "https://www.youtube.com/watch?v=" + vid], RESOLVE_TIMEOUT)
     lines = [l.strip() for l in (p.stdout or "").splitlines() if l.strip()]
     if len(lines) < 2:
         raise RuntimeError("yt-dlp rc=%s %s" % (p.returncode, (p.stderr or "").strip()[-200:]))
@@ -483,12 +516,39 @@ def _take_resume():
     return d
 
 
+def _quality_flow(ui):
+    """Pick video quality (144p/240p/360p/480p); saved to quality.txt."""
+    heights = [q for q, _ in QUALITIES]
+    rows = [label for _, label in QUALITIES]
+    cur = _load_quality()
+    sel = heights.index(cur) if cur in heights else len(heights) - 1
+    top_idx = 0
+    while True:
+        ui.list_screen("Quality", rows, sel, top_idx, footer="A: set   B: back")
+        if not Controller.get_input():
+            time.sleep(0.03)
+            continue
+        inp = Controller.last_input()
+        if inp == ControllerInput.B:
+            return
+        if inp == ControllerInput.DPAD_UP:
+            sel = len(rows) - 1 if sel <= 0 else sel - 1
+        elif inp == ControllerInput.DPAD_DOWN:
+            sel = 0 if sel >= len(rows) - 1 else sel + 1
+        elif inp == ControllerInput.A:
+            _save_quality(heights[sel])
+            _log("quality %s" % rows[sel])
+            return
+        top_idx = ui.scroll(sel, top_idx)
+
+
 def _choose_search(ui):
     """Home list (Search... + recents) -> keyboard -> yt-dlp search.
     Returns (term, results) or None when the user backs out of the home list."""
     while True:
         recent = _load_recent()
-        rows = ["Search..."] + recent
+        rows = (["Search...", "Quality: " + _quality_label(_load_quality())]
+                + recent)
         sel, top_idx = 0, 0
         term = None
         while True:
@@ -506,6 +566,9 @@ def _choose_search(ui):
             elif inp == ControllerInput.A:
                 if sel == 0:
                     term = OnScreenKeyboard().get_input("Search YouTube", starting_text="")
+                elif sel == 1:
+                    _quality_flow(ui)
+                    break
                 else:
                     term = rows[sel]
                 term = (term or "").strip()

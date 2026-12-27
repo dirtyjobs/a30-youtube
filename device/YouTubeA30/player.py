@@ -44,7 +44,23 @@ GOOD_JSON = STREAM + "/a30-system.good.json"
 RESUMER = STREAM + "/resume_ui.py"
 PY = "/mnt/SDCARD/spruce/bin/python/bin/python3.10"
 YTDLP = STREAM + "/yt-dlp"
-YDL_FORMAT = "bv*[height<=480][ext=mp4][vcodec^=avc1]+ba[ext=m4a]"
+QUALITY_FILE = STREAM + "/quality.txt"
+
+
+def _quality_height():
+    """Saved video height from quality.txt (144/240/360/480), default 480."""
+    try:
+        with open(QUALITY_FILE) as f:
+            n = int(f.read().strip())
+        if n in (144, 240, 360, 480, 720):
+            return n
+    except Exception:
+        pass
+    return 480
+
+
+def _format():
+    return "bv*[height<=%d][ext=mp4][vcodec^=avc1]+ba[ext=m4a]" % _quality_height()
 
 
 def yt_env():
@@ -56,7 +72,7 @@ def yt_env():
 def resolve_urls(vid):
     """Fresh googlevideo URLs for a video id (used when the first pair 403s)."""
     try:
-        p = subprocess.run([PY, YTDLP, "-g", "-f", YDL_FORMAT, "--no-warnings",
+        p = subprocess.run([PY, YTDLP, "-g", "-f", _format(), "--no-warnings",
                             "https://www.youtube.com/watch?v=" + vid],
                            capture_output=True, text=True, timeout=240,
                            env=yt_env(), cwd=STREAM)
