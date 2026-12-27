@@ -30,7 +30,7 @@ Requires **Spruce 4.7.0 on a Miyoo A30**. No file editing, no SSH.
 
 1. Download the latest zip from
    [Releases](https://github.com/dirtyjobs/a30-youtube/releases/latest)
-   (`YouTubeA30-Spruce470-v1.16.zip`).
+   (`YouTubeA30-Spruce470-v1.17.zip`).
 2. Extract it onto the root of the SD card → `/mnt/SDCARD/App/YouTubeA30/…`.
 3. Reboot (or leave and re-enter PyUI). **YouTube** is in the Apps menu.
 
@@ -91,6 +91,9 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
   ("Sign in to confirm you're not a bot"): the direct path needs a session
   from `sw.js_data` and client rotation, the worker retries with the
   `visionos` client, and both fall through to yt-dlp.
+- The decoder pads frames to macroblocks; `ytcedar` presents only the valid
+  rectangle (`nRightOffset`/`nBottomOffset`), so 144p/240p (and 160p on Twitch)
+  no longer show the green padding column on the right.
 - `player.py` runs Spruce's static `ffmpeg` to mux both URLs into MPEG-TS on a
   pipe → `bin/ytcedar` demuxes it, decodes H.264 on the Cedar VE, scales/rotates
   onto `/dev/fb0` and plays AAC through SDL2/ALSA. `player.py` owns the pad

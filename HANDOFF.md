@@ -373,6 +373,25 @@ Rebuilt binary sha256 `96bca74d06db94d6710dd52905c95f80aaf3cd796302deddbd0cda507
   made in cybertron:~/a30repo-sync2 (sync the tree over, then commit/push
   there).
 
+## 2026-12-27: valid picture rectangle (green right edge fix)
+
+- Bug: 160p on Twitch (284x160) showed a smeared right edge, YouTube 240p
+  (426x240) a solid green line on the right. Cause: the VE returns padded
+  pictures — probe: `cedar: picture 288x160` for 284x160, `448x256` for
+  426x240, `864x480` for 852/854x480, `640x384` for 640x360 — with the real
+  size in `nRightOffset`/`nBottomOffset`; the padding is green `[0,136,0]`
+  (dumped NV21 frames of tw_160/yt_240), and the display used the padded
+  width. Height was already clamped (`sh = d->height`), which is why only the
+  right edge showed.
+- Fix: `cedar_convert` still converts the padded picture (`out.nWidth/nHeight
+  = padded`, stride = align16(padded w)) but presents `w = nRightOffset`,
+  `h = nBottomOffset` to `display_present_nv21`. Logs
+  `cedar: picture 284x160 padded 288x160 stride 288 (crop l0 r284 t0 b160)`
+  once per geometry.
+- Verified on device with the bench clips; 480p CPU 8.8 ms/frame @1344 vs
+  9.2 before. New binary md5 bf052c3f… / sha256 8f0e09e2… installed to both
+  apps' bin/ytcedar (old kept as /mnt/SDCARD/.bench/ytcedar.prev).
+
 ## Open
 
 - Buffering frame only shown while restarting; no progress bar.

@@ -230,10 +230,28 @@ int cedar_convert(CedarDec *d, const AVFrame *f, Display *disp)
     if (!d || !d->cur || !f) return -1;
     double p_t0 = prof_on ? prof_now() : 0;
     VideoPicture in = *d->cur;
-    int w = in.nWidth;
-    int h = in.nHeight;
-    int stride = (w + 15) & ~15;
-    int h16 = (h + 15) & ~15;
+    /* The VE pads pictures to macroblocks (16x16) and reports the real
+     * picture in nRightOffset/nBottomOffset: 284x160 comes back as a
+     * 288x160 picture, 426x240 as 448x256. The padding is NOT edge
+     * replication, it is green garbage, so presenting the padded size put a
+     * green bar on the right of YouTube 240p and a smeared stretched strip on
+     * Twitch 160p. Convert the padded picture (that is what the MB32 buffer
+     * holds) but present only the valid rectangle. */
+    int pw = in.nWidth;
+    int ph = in.nHeight;
+    int w = (in.nRightOffset > 0 && in.nRightOffset <= pw) ? in.nRightOffset : pw;
+    int h = (in.nBottomOffset > 0 && in.nBottomOffset <= ph) ? in.nBottomOffset : ph;
+    {
+        static int lw = -1, lh = -1, lp = -1;
+        if (w != lw || h != lh || pw != lp) {
+            lw = w; lh = h; lp = pw;
+            plog("cedar: picture %dx%d padded %dx%d stride %d (crop l%d r%d t%d b%d)",
+                 w, h, pw, ph, in.nLineStride, in.nLeftOffset, in.nRightOffset,
+                 in.nTopOffset, in.nBottomOffset);
+        }
+    }
+    int stride = (pw + 15) & ~15;
+    int h16 = (ph + 15) & ~15;
     size_t ysize = (size_t)stride * (size_t)h16;
     size_t need = ysize + 2 * (ysize / 4);
     if (d->conv_cap < need) {
@@ -249,8 +267,8 @@ int cedar_convert(CedarDec *d, const AVFrame *f, Display *disp)
     VideoPicture out;
     memset(&out, 0, sizeof out);
     out.ePixelFormat = PIXEL_FORMAT_NV21;
-    out.nWidth = w;
-    out.nHeight = h;
+    out.nWidth = pw;
+    out.nHeight = ph;
     out.nLineStride = stride;
     out.pData0 = (char *)buf;
     out.pData1 = (char *)buf + ysize;

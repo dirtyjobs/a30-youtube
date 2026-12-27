@@ -67,6 +67,14 @@ pan ioctl. It replaces the sws_scale → BGRA stage → compose → scalar
 tile-rotate chain. Late frames are dropped with `cedar_discard()` without any
 conversion, and the MB32→NV21 buffer is reused across frames.
 
+The VE pads pictures to 16x16 macroblocks and puts the real size in
+`nRightOffset`/`nBottomOffset` (284x160 arrives as a 288x160 picture, 426x240
+as 448x256); the padding is green garbage, not edge replication. `cedar_convert`
+converts the padded picture (that is what the MB32 buffer holds, stride =
+padded width) but hands `display_present_nv21` only the valid rectangle, so
+scaled rows/columns never read the padding. `cedar: picture WxH padded PWxPH`
+is logged once per geometry.
+
 `YTCEDAR_PROF=1` prints a per-100-frame breakdown to stderr
 (`PROF live recv=.. presented=.. ms/recv: convert=(cvtfmt= ..) ...`, thread
 CPU clock), which is how the numbers below were taken.
