@@ -353,6 +353,7 @@ int main(int argc, char **argv)
         int64_t first_vpts = -1;
         AVPacket pkt;
         int send_fails = 0;
+        double fail_t0 = 0;
         while (!g_stop && cedar) {
             if (!q_get(&c.vq, &pkt, &c.eof))
                 break;
@@ -365,9 +366,15 @@ int main(int argc, char **argv)
                  * break, where the ad slate and the channel have different
                  * SPS/resolution and the H.264 decoder wedges). Ask the app
                  * for a fresh restart instead of looping forever. */
-                if (send_fails++ == 0)
+                if (send_fails++ == 0) {
                     plog("ytcedar: cedar_send failed (input buffer full)");
-                if (send_fails >= 200) {
+                    fail_t0 = now_sec();
+                }
+                /* Packets arrive at stream rate (33 ms at 30 fps), so 200
+                 * failures alone is ~7 s. Also fire after 0.8 s once a run is
+                 * clearly established, to keep the freeze short. */
+                if (send_fails >= 200 ||
+                    (send_fails >= 10 && now_sec() - fail_t0 > 0.8)) {
                     plog("ytcedar: video stalled, requesting restart");
                     stall = 1;
                     g_stop = 1;
