@@ -3,7 +3,7 @@
 Native Spruce YouTube app: PyUI front end (on-screen keyboard video search
 and channel search over YouTube's innertube API, `yt-dlp` as the fallback;
 thumbnail result grids) + **Cedar VE hardware H.264 decoding** on the A30's
-Allwinner video engine (`ytcedar`, lifted from
+Allwinner video engine (`ytcedar`, borrowed from
 [Zandengoff's MiniFin-a30 repo](https://github.com/Zandengoff/MiniFin-a30),
 SDL2/ALSA audio, direct `/dev/fb0` rotation). Search only, no Google login,
 H.264/AAC at 144p-480p (home Quality row, default 480p).
