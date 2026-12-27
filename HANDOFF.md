@@ -227,10 +227,11 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   `libs/` was renamed `.bundled` for the volume fix; verified moonlight 2.7.1
   still loads and prints usage with the system libasound (only the harmless
   "no version information available" warning).
-- Releases: latest is `dist/YouTubeA30-Spruce470-v1.6.zip` (GitHub release
-  v1.6) — zip root has `App/YouTubeA30/…` + README.md; extract to SD root on
+- Releases: latest is `dist/YouTubeA30-Spruce470-v1.8.zip` (GitHub release
+  v1.8) — zip root has `App/YouTubeA30/…` + README.md; extract to SD root on
   another A30 (Spruce 4.7.0), reboot. v1.0–v1.3 shipped ffplay; v1.4 shipped
-  ytcedar v1 (stuttered — superseded); v1.5+ has the threaded ytcedar. Install
+  ytcedar v1 (stuttered — superseded); v1.5+ has the threaded ytcedar. v1.8
+  is the first with the two 2026-12-26 ytcedar fixes (see below). Install
   from v1.5 or later.
 - Build host Cybertron: container `mlbuild` (`podman exec mlbuild …`).
   ytcedar: source `~/build/moonlight-a30/src/ytcedar/` (build command in
@@ -239,6 +240,29 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   container. Old ffplay: source `/tmp/ffmpeg-3.2.18`, patches
   `~/build/moonlight-a30/src/patch_ffjoy*.py`, out `…/out/bin/ffplay` (sha256
   7614b33aa4f3…).
+
+## ytcedar fixes (2026-12-26)
+
+Found while hacking a Twitch app (`dirtyjobs/a30-twitch`) on the same player.
+Both bugs were in ytcedar's shared code and fixed here:
+
+- **640x480 SIGBUS (commit 3343e1a).** `display_a30.c`'s `stage` buffer was
+  `calloc`'d (8-byte aligned on armhf) but FFmpeg 3.2's NEON NV21->BGRA
+  converter stores rows with `vst4.8 ... [r2:0x80]` (16-byte alignment hint),
+  so a 640x480 H.264 video could trap `BUS_ADRALN` in `ff_nv21_to_bgra_neon`
+  on the first frame (852x480 videos passed by allocator luck). Fix:
+  `posix_memalign(..., 32, ...)` for `stage`.
+- **Cedar input stall (commit 504f69c).** When the H.264 stream's SPS changes
+  mid-TS (Twitch ad-break slate), Cedar VE can stop consuming packets for
+  good: `cedar_send` returns -1 ("input buffer full") forever while audio
+  plays on. ytcedar now exits 4 after 200 consecutive send failures (~1 s,
+  log `ytcedar: video stalled, requesting restart`) instead of looping; the
+  per-packet "stream buffer full" log is gone. YouTube has no mid-stream
+  discontinuities, so the YouTube app just ends playback on rc=4.
+
+Rebuilt binary sha256 `c44680ca6ce3d44913fd8c9fb91aa7039cef7bf8250cddb40c56a728db4d6583`
+(in `App/YouTubeA30/bin/ytcedar` and, on this device, also in
+`App/TwitchA30/bin/ytcedar`).
 
 ## Open
 
