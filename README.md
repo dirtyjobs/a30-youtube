@@ -8,10 +8,6 @@ Allwinner video engine (`ytcedar`, lifted from
 SDL2/ALSA audio, direct `/dev/fb0` rotation). Search only, no Google login,
 H.264/AAC at 144p-480p (home Quality row, default 480p).
 
-**Status: working** (verified on hardware): launch YouTube from the Apps menu,
-search, browse thumbnail rows, pick a result — the video plays full screen with
-sound and the pad controls everything.
-
 | Where | Button | Action |
 |---|---|---|
 | Video | A / START | pause / resume |
