@@ -22,8 +22,12 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#include <arm_neon.h>
+#endif
 
 #include "log.h"
+#include "prof.h"
 
 #define LOGW 640
 #define LOGH 480
@@ -49,6 +53,12 @@ struct Display {
     Canvas osd;
     OsdRect rects[OSD_MAX_RECTS];
     int nrects;
+
+    /* display_present_nv21 mapping tables + scratch band */
+    uint16_t sx[LOGW], uvx[LOGW], sy[LOGH];
+    int map_sw, map_sh, map_vw, map_vh;
+    int bars_dirty;
+    uint32_t band[64][LOGW] __attribute__((aligned(32)));
 };
 
 static Display *g_disp; /* for display_emergency_blank */
@@ -130,6 +140,7 @@ Display *display_open(int hw)
     }
     d->vw = LOGW;
     d->vh = LOGH;
+    d->bars_dirty = 1;
     g_disp = d;
     plog("display: framebuffer %dx%d %d page(s), logical %dx%d, %s", d->fbW, d->fbH, d->pages, LOGW, LOGH,
          d->rot == ROT_90CCW ? "90 CCW" : "180");
@@ -182,6 +193,7 @@ int display_set_video(Display *d, int src_w, int src_h, double sar)
         d->stage_cap = (size_t)d->W * d->H * 4;
     }
     plog("display: video %dx%d sar %.3f -> %dx%d at %d,%d", src_w, src_h, sar, w, h, d->vx, d->vy);
+    d->bars_dirty = 1;
     return 0;
 }
 
@@ -282,14 +294,150 @@ static void blit(Display *d, int page)
 
 void display_present(Display *d)
 {
+    double p0 = prof_on ? prof_now() : 0;
     compose(d);
+    double p1 = prof_on ? prof_now() : 0;
     int next = d->pages > 1 ? (d->page + 1) % d->pages : 0;
     blit(d, next);
+    if (prof_on) {
+        double p2 = prof_now();
+        prof_t_compose += p1 - p0;
+        prof_t_blit += p2 - p1;
+        prof_t_present += p2 - p0;
+    }
     if (d->pages > 1) {
         d->v.yoffset = (unsigned)(next * d->fbH);
         ioctl(d->fd, FBIOPAN_DISPLAY, &d->v);
     }
     d->page = next;
+}
+
+/* ---- NV21 straight to the panel (ytcedar) ------------------------------ */
+
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+/* 8 NV21 pixels -> 8 BGRA words (bytes B,G,R,A = 0xFFRRGGBB little-endian).
+ * ys/vs: the source row; sx/uvx: column maps for these 8 output pixels;
+ * direct=1 when the output is 1:1 with the source. out must be 16B aligned. */
+static inline void conv8(uint32_t *out, const uint8_t *ys, const uint8_t *vs,
+                         const uint16_t *sx, const uint16_t *uvx, int direct, int x)
+{
+    uint8_t ty[8] __attribute__((aligned(16)));
+    uint8_t tv[8] __attribute__((aligned(16)));
+    if (direct) {
+        vst1_u8(ty, vld1_u8(ys + x));
+        vst1_u8(tv, vld1_u8(vs + x));
+    } else {
+        for (int k = 0; k < 8; k++) ty[k] = ys[sx[k]];
+        for (int k = 0; k < 4; k++) {
+            tv[2 * k] = vs[uvx[2 * k]];
+            tv[2 * k + 1] = vs[uvx[2 * k] + 1];
+        }
+    }
+    int16x8_t y16 = vreinterpretq_s16_u16(vmovl_u8(vld1_u8(ty)));
+    /* 1.164*(Y-16) = (Y-16) + 42/256*(Y-16): plain 298*(Y-16) overflows s16 */
+    int16x8_t ys16 = vsubq_s16(y16, vdupq_n_s16(16));
+    int16x8_t yp = vaddq_s16(ys16, vrshrq_n_s16(vmulq_n_s16(ys16, 42), 8));
+    int16x8_t c16 = vreinterpretq_s16_u16(vmovl_u8(vld1_u8(tv)));
+    int16x8x2_t vu = vuzpq_s16(c16, c16);  /* val[0] = V0 V1 V2 V3 ..., val[1] = U0 U1 ... */
+    int16x8x2_t vz2 = vzipq_s16(vu.val[0], vu.val[0]); /* val[0] = V0 V0 V1 V1 V2 V2 V3 V3 */
+    int16x8x2_t uz2 = vzipq_s16(vu.val[1], vu.val[1]);
+    int16x8_t vv = vsubq_s16(vz2.val[0], vdupq_n_s16(128)); /* V per pixel */
+    int16x8_t uu = vsubq_s16(uz2.val[0], vdupq_n_s16(128));
+    int16x8_t r = vaddq_s16(yp, vrshrq_n_s16(vmulq_n_s16(vv, 204), 7)); /* 1.594 V */
+    int16x8_t g = vsubq_s16(vsubq_s16(yp, vrshrq_n_s16(vmulq_n_s16(uu, 100), 8)),
+                            vrshrq_n_s16(vmulq_n_s16(vv, 208), 8));
+    int16x8_t b = vaddq_s16(yp, vrshrq_n_s16(vmulq_n_s16(uu, 258), 7)); /* 2.016 U */
+    uint8x8x4_t o;
+    o.val[0] = vqmovun_s16(b);
+    o.val[1] = vqmovun_s16(g);
+    o.val[2] = vqmovun_s16(r);
+    o.val[3] = vdup_n_u8(0xff);
+    vst4_u8((uint8_t *)out, o);
+}
+#endif
+
+static inline uint32_t conv1(const uint8_t *ys, const uint8_t *vs, int sx, int ux)
+{
+    int yp = (298 * (ys[sx] - 16)) >> 8;
+    int v = vs[ux] - 128, u = vs[ux + 1] - 128;
+    int r = yp + ((408 * v) >> 8);
+    int g = yp - ((100 * u + 208 * v) >> 8);
+    int b = yp + ((516 * u) >> 8);
+    if (r < 0) r = 0; else if (r > 255) r = 255;
+    if (g < 0) g = 0; else if (g > 255) g = 255;
+    if (b < 0) b = 0; else if (b > 255) b = 255;
+    return 0xff000000u | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+}
+
+void display_present_nv21(Display *d, const uint8_t *y, const uint8_t *vu,
+                          int sw, int sh, int ystride)
+{
+    if (!d || !d->mem || !y || !vu) return;
+    int vw = d->vw, vh = d->vh;
+    if (vw <= 0 || vh <= 0 || sw <= 0 || sh <= 0) return;
+    if (d->map_sw != sw || d->map_sh != sh || d->map_vw != vw || d->map_vh != vh) {
+        for (int x = 0; x < vw; x++) {
+            int s = (int)(((x + 0.5) * sw) / vw);
+            if (s >= sw) s = sw - 1;
+            d->sx[x] = (uint16_t)s;
+            d->uvx[x] = (uint16_t)((s >> 1) << 1);
+        }
+        for (int yy = 0; yy < vh; yy++) {
+            int s = (int)(((yy + 0.5) * sh) / vh);
+            if (s >= sh) s = sh - 1;
+            d->sy[yy] = (uint16_t)s;
+        }
+        d->map_sw = sw; d->map_sh = sh; d->map_vw = vw; d->map_vh = vh;
+        d->bars_dirty = 1;
+    }
+    double p0 = prof_on ? prof_now() : 0;
+    int next = d->pages > 1 ? (d->page + 1) % d->pages : 0;
+    uint32_t *base = (uint32_t *)(d->mem + (size_t)next * (size_t)d->pageSize);
+    if (d->bars_dirty) {
+        for (int p = 0; p < d->pages; p++)
+            memset(d->mem + (size_t)p * (size_t)d->pageSize, 0, (size_t)d->pageSize);
+        d->bars_dirty = 0;
+    }
+    int direct = (sw == vw) ? 1 : 0;
+    double cvt_t = 0, wr_t = 0;
+    for (int y0 = 0; y0 < vh; y0 += 64) {
+        int nb = vh - y0 < 64 ? vh - y0 : 64;
+        double q0 = prof_on ? prof_now() : 0;
+        for (int r = 0; r < nb; r++) {
+            int sy = d->sy[y0 + r];
+            const uint8_t *ys = y + (size_t)sy * (size_t)ystride;
+            const uint8_t *vs = vu + (size_t)(sy >> 1) * (size_t)ystride;
+            uint32_t *out = d->band[r];
+            int x = 0;
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+            for (; x + 8 <= vw; x += 8)
+                conv8(out + x, ys, vs, d->sx + x, d->uvx + x, direct, x);
+#endif
+            for (; x < vw; x++)
+                out[x] = conv1(ys, vs, d->sx[x], d->uvx[x]);
+        }
+        double q1 = prof_on ? prof_now() : 0;
+        if (d->rot == ROT_90CCW) {
+            for (int xx = 0; xx < vw; xx++) {
+                uint32_t *dst = base + (size_t)(d->fbH - 1 - (d->vx + xx)) * (size_t)d->fbStride +
+                                (size_t)(d->vy + y0);
+                for (int r = 0; r < nb; r++) dst[r] = d->band[r][xx];
+            }
+        } else {
+            for (int r = 0; r < nb; r++) {
+                const uint32_t *s = d->band[r];
+                uint32_t *dst = base + (size_t)(LOGH - 1 - (d->vy + y0 + r)) * (size_t)d->fbStride + d->vx;
+                for (int xx = 0; xx < vw; xx++) dst[vw - 1 - xx] = s[xx];
+            }
+        }
+        if (prof_on) { cvt_t += q1 - q0; wr_t += prof_now() - q1; }
+    }
+    if (d->pages > 1) {
+        d->v.yoffset = (unsigned)(next * d->fbH);
+        ioctl(d->fd, FBIOPAN_DISPLAY, &d->v);
+    }
+    d->page = next;
+    if (prof_on) { prof_t_compose += cvt_t; prof_t_blit += wr_t; prof_t_sws += prof_now() - p0; }
 }
 
 void display_blank(Display *d)

@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "log.h"
+#include "prof.h"
 #include "vdecoder.h"
 #include "memoryAdapter.h"
 #include "sc_interface.h"
@@ -40,6 +41,9 @@ struct CedarDec {
     unsigned char *au;
     size_t au_len, au_cap;
     int64_t au_pts;
+
+    unsigned char *conv_buf;   /* reusable MB32->NV21 frame buffer */
+    size_t conv_cap;
 };
 
 static int find_aud(const unsigned char *b, size_t n, size_t start)
@@ -224,15 +228,23 @@ int64_t cedar_pts(const AVFrame *f)
 int cedar_convert(CedarDec *d, const AVFrame *f, Display *disp)
 {
     if (!d || !d->cur || !f) return -1;
+    double p_t0 = prof_on ? prof_now() : 0;
     VideoPicture in = *d->cur;
     int w = in.nWidth;
     int h = in.nHeight;
     int stride = (w + 15) & ~15;
     int h16 = (h + 15) & ~15;
     size_t ysize = (size_t)stride * (size_t)h16;
-    size_t csize = ysize / 4;
-    unsigned char *buf = malloc(ysize + 2 * csize);
-    if (!buf) return -1;
+    size_t need = ysize + 2 * (ysize / 4);
+    if (d->conv_cap < need) {
+        free(d->conv_buf);
+        d->conv_buf = NULL;
+        d->conv_cap = 0;
+        d->conv_buf = (unsigned char *)malloc(need);
+        if (d->conv_buf) d->conv_cap = need;
+    }
+    if (!d->conv_buf) return -1;
+    unsigned char *buf = d->conv_buf;
 
     VideoPicture out;
     memset(&out, 0, sizeof out);
@@ -244,26 +256,22 @@ int cedar_convert(CedarDec *d, const AVFrame *f, Display *disp)
     out.pData1 = (char *)buf + ysize;
     out.pData2 = NULL;
     ConvertPixelFormat(&in, &out);
+    double p_t1 = prof_on ? prof_now() : 0;
 
-    int stride_out, x, y, dw, dh;
-    uint32_t *stage = display_stage(disp, NULL, &stride_out);
-    display_video_rect(disp, &x, &y, &dw, &dh);
-    if (!stage) { free(buf); return_picture(d); return -1; }
-
-    const uint8_t *src[3] = { buf, buf + ysize, NULL };
-    int src_stride[3] = { stride, stride, 0 };
-    uint8_t *dst[4] = { (uint8_t *)stage, NULL, NULL, NULL };
-    int dst_stride[4] = { stride_out * 4, 0, 0, 0 };
     int sh = d->height > 0 && d->height <= h ? d->height : h;
-    d->sws = sws_getCachedContext(d->sws, w, sh, AV_PIX_FMT_NV21,
-                                  dw, dh, AV_PIX_FMT_BGRA,
-                                  SWS_FAST_BILINEAR, NULL, NULL, NULL);
-    if (!d->sws) { free(buf); return_picture(d); return -1; }
-    sws_scale(d->sws, src, src_stride, 0, sh, dst, dst_stride);
-    display_stage_written(disp);
-    free(buf);
+    display_present_nv21(disp, buf, buf + ysize, w, sh, stride);
+    if (prof_on) {
+        prof_t_cvtfmt += p_t1 - p_t0;
+        prof_t_convert += prof_now() - p_t0;
+    }
     return_picture(d);
     return 0;
+}
+
+/* Drop a decoded picture without drawing it (late frame). */
+void cedar_discard(CedarDec *d)
+{
+    if (d) return_picture(d);
 }
 
 void cedar_flush(CedarDec *d)
@@ -284,6 +292,7 @@ void cedar_close(CedarDec *d)
     if (d->memops) CdcMemClose(d->memops);
     sws_freeContext(d->sws);
     av_frame_free(&d->f);
+    free(d->conv_buf);
     free(d->au);
     free(d);
 }

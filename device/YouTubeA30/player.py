@@ -397,12 +397,25 @@ def run():
     signal.signal(signal.SIGHUP, on_term)
 
     quit_now = False
+    restarts = 0
     try:
         while not quit_now:
             if not player.alive():
                 fp, fm = player.returncodes()
                 log("ytcedar ended rc=%s ffmpeg_rc=%s" % (fp, fm))
+                # rc 4 = Cedar VE stall ("no video frames"): the driver
+                # sometimes stops emitting pictures. Restart the pipeline at
+                # the current position instead of dropping back to the menu;
+                # bounded, and the budget resets after 30 s of clean playback.
+                if fp == 4 and not quit_now and restarts < 6:
+                    restarts += 1
+                    pos = player.position()
+                    log("decoder stall: restarting at %.0fs (%d)" % (pos, restarts))
+                    if player.start_checked(pos):
+                        continue
                 break
+            if restarts and player.t0 and time.monotonic() - player.t0 > 30.0:
+                restarts = 0
             if not player.audio_logged and player.t0 and time.monotonic() - player.t0 > 8.0:
                 player.log_audio()
                 player.audio_logged = True

@@ -18,6 +18,8 @@ int cedar_receive(CedarDec *d, AVFrame **out);
 int cedar_drain(CedarDec *d, AVFrame **out);
 int64_t cedar_pts(const AVFrame *f);
 int cedar_convert(CedarDec *d, const AVFrame *f, Display *disp);
+/* Release the picture held by cedar_receive without drawing it. */
+void cedar_discard(CedarDec *d);
 void cedar_flush(CedarDec *d);
 void cedar_close(CedarDec *d);
 

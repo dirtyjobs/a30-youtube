@@ -275,6 +275,29 @@ Rebuilt binary sha256 `96bca74d06db94d6710dd52905c95f80aaf3cd796302deddbd0cda507
 (in `App/YouTubeA30/bin/ytcedar` and, on this device, also in
 `App/TwitchA30/bin/ytcedar`).
 
+## 2026-12-27: NEON draw path; restart on stall; prof switch
+
+- Profiling (`YTCEDAR_PROF=1`, thread CPU) at 480p in: old `cedar_convert`
+  took 28 ms/frame — sws_scale NV21→BGRA 18.8, ConvertPixelFormat 2.9,
+  compose 1.1, scalar tile blit 4.9 — against a 33 ms 30 fps budget, and only
+  **38 of 100** decoded frames were presented (5/100 at 1080p in). Late frames
+  also paid the full conversion. That was the real cause of the ~64–87% CPU.
+- New `display_present_nv21()` (display_a30.c): NEON NV21→BGRA, nearest scale
+  to the video rect, 90° CCW rotation folded into the store order, direct into
+  the fb page in 64-row bands; letterbox painted once per geometry change.
+  Replaces sws + stage + compose + blit; `cedar_discard()` skips late frames
+  entirely; conv_buf reused (no per-frame malloc).
+- Result (same clip, freq-normalized to 1344 MHz): **22.6 → 9.9 ms CPU per
+  frame**, **38/100 → 100/100 frames presented** (at the real ~648 MHz too).
+  Build needs `-mfpu=neon -mfloat-abi=hard` (see ytcedar/README.md).
+- `player.py`: a ytcedar exit 4 during playback now restarts at the current
+  position instead of ending the video (bounded 6 restarts, budget resets
+  after 30 s clean) — previously "YouTube has no mid-stream discontinuities,
+  so the YouTube app just ends playback on rc=4" was the behaviour.
+  Verified end-to-end: `decoder stall: restarting at 9s (2)` → resumed.
+- `prof.c`/`prof.h` added to the build (dormant unless `YTCEDAR_PROF=1`).
+- Backup of the previous binary on the device: `/mnt/SDCARD/.bench/ytcedar.old`.
+
 ## Open
 
 - Buffering frame only shown while restarting; no progress bar.

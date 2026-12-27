@@ -70,8 +70,13 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
   onto `/dev/fb0` and plays AAC through SDL2/ALSA. `player.py` owns the pad
   (pause = SIGSTOP, seek = restart ffmpeg/ytcedar at the new offset, quit =
   SIGTERM). If the first stream URLs fail to open, it re-resolves once and
-  retries. CPU on an 854×480 video: ~64–87% of one core with ytcedar vs ~162%
-  with the old software ffplay path.
+  retries. If ytcedar exits 4 (Cedar VE stall — the decoder stops producing
+  pictures), the player restarts the pipeline at the current position instead
+  of dropping back to the menu (bounded, budget resets after 30 s clean).
+  Draw-path cost at 854×480@30: 22.6 ms/frame of one core with the old
+  sws+compose+blit path (38 of 100 frames presented) → 9.9 ms/frame with the
+  2026-12-27 `display_present_nv21` NEON path (100/100 presented; frequency-
+  normalized to 1344 MHz); the old software ffplay path was ~162%.
 - When playback ends (B, or the stream ending), the player starts `resume_ui.py`
   detached: PyUI restarts on the Apps menu with YouTube still selected, the
   helper presses A once PyUI has painted its first frame, and

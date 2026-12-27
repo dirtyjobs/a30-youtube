@@ -40,6 +40,7 @@
 #include "audio.h"
 #include "display.h"
 #include "log.h"
+#include "prof.h"
 #include "video_cedar.h"
 
 static volatile sig_atomic_t g_stop = 0;
@@ -264,6 +265,7 @@ int main(int argc, char **argv)
 
     av_register_all();
     av_log_set_level(AV_LOG_ERROR);
+    prof_init();
 
     if (avformat_open_input(&c.fc, "pipe:0", NULL, NULL) < 0) {
         plog("ytcedar: cannot open stdin as media");
@@ -426,9 +428,14 @@ int main(int argc, char **argv)
                         }
                     }
                 }
-                cedar_convert(cedar, vf, disp);
-                if (!drop)
-                    display_present(disp);
+                if (!drop) {
+                    cedar_convert(cedar, vf, disp);   /* draws + flips */
+                    prof_frames++;
+                } else {
+                    cedar_discard(cedar);             /* late frame: skip all work */
+                }
+                if (prof_on && (++prof_recv % 100) == 0)
+                    prof_report("live");
             }
             /* Silent stall: the VE keeps accepting packets but emits no
              * pictures (seen after a Twitch ad break, older firmware state).
@@ -463,7 +470,6 @@ int main(int argc, char **argv)
             if (cedar_drain(cedar, &vf) <= 0)
                 break;
             cedar_convert(cedar, vf, disp);
-            display_present(disp);
             usleep(15000);
         }
     }

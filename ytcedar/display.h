@@ -46,6 +46,13 @@ void display_osd_changed(Display *d, const OsdRect *rects, int n);
 /* Composes stage + overlay into the back buffer and flips. */
 void display_present(Display *d);
 
+/* a30-youtube/ytcedar: draw one decoded NV21 frame (y, vu, src w/h, plane
+ * stride) straight to the panel -- nearest-neighbour scale to the video
+ * rectangle, 90 degree panel rotation, letterbox bars -- and flip. Replaces
+ * sws_scale + display_present. */
+void display_present_nv21(Display *d, const uint8_t *y, const uint8_t *vu,
+                          int sw, int sh, int ystride);
+
 /* Black screen on both buffers, panned back to the first one, so MainUI
  * starts from a clean framebuffer. */
 void display_blank(Display *d);

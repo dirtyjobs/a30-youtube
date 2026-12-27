@@ -36,8 +36,9 @@ Built in the `mlbuild` container (armv7l gcc 6.3) against the static FFmpeg
 3.2.18 libs from the old ffplay build and SDL2 headers:
 
 ```sh
-gcc -O2 -D_GNU_SOURCE -I. -Icedar/include -I/tmp/ffmpeg-3.2.18 -I/usr/include/SDL2 \
-    ytcedar.c video_cedar.c display_a30.c audio_a30.c log.c \
+gcc -O2 -mfpu=neon -mfloat-abi=hard -D_GNU_SOURCE -I. -Icedar/include \
+    -I/tmp/ffmpeg-3.2.18 -I/usr/include/SDL2 \
+    ytcedar.c video_cedar.c display_a30.c audio_a30.c log.c prof.c \
     /tmp/ffmpeg-3.2.18/libavformat/libavformat.a \
     /tmp/ffmpeg-3.2.18/libavcodec/libavcodec.a \
     /tmp/ffmpeg-3.2.18/libavutil/libavutil.a \
@@ -50,10 +51,36 @@ gcc -O2 -D_GNU_SOURCE -I. -Icedar/include -I/tmp/ffmpeg-3.2.18 -I/usr/include/SD
 Needs at runtime: the `lib/` dir on LD_LIBRARY_PATH (Cedar `.so` + X/xcb libs),
 `spruce/a30/sdl2` for SDL2, `/dev/cedar_dev` (root).
 
-## Measured on the A30 (same 854×480 video, one core = 100%)
+`-mfpu=neon -mfloat-abi=hard` matters: Debian gcc 6.3 armhf defaults to
+VFPv3-D16 without NEON, and the draw path is `__ARM_NEON`-gated — without the
+flag it silently compiles the scalar fallback.
 
-| player | CPU |
-|---|---|
-| ffplay 3.2 software decode (video only, `-an`) | ~162% |
-| ytcedar (Cedar decode + audio + fb0 rotate), 854×480 test clip | ~64% |
-| ytcedar, 854×480 (another video, threaded build) | ~87% |
+## Draw path (since 2026-12-27)
+
+`display_present_nv21()` converts the VE's NV21 picture straight into the
+framebuffer page: one NEON NV21→BGRA kernel (BT.601 limited range; 1.164·(Y−16)
+applied as (Y−16) + 42/256·(Y−16) because 298·(Y−16) overflows int16),
+nearest-neighbour scaling to the video rect from precomputed column/row maps,
+90° CCW rotation folded into the store order (64-row bands, one 32-byte chunk
+per fb row per band), letterbox painted only when the geometry changes, one
+pan ioctl. It replaces the sws_scale → BGRA stage → compose → scalar
+tile-rotate chain. Late frames are dropped with `cedar_discard()` without any
+conversion, and the MB32→NV21 buffer is reused across frames.
+
+`YTCEDAR_PROF=1` prints a per-100-frame breakdown to stderr
+(`PROF live recv=.. presented=.. ms/recv: convert=(cvtfmt= ..) ...`, thread
+CPU clock), which is how the numbers below were taken.
+
+## Measured on the A30 (one core = 100%, frequency-normalized to 1344 MHz)
+
+| path (854×480@30 in → 640×360) | CPU per frame | frames presented |
+|---|---|---|
+| ytcedar old draw path (sws + compose + blit) | 22.6 ms | 38/100 |
+| ytcedar new draw path (`display_present_nv21`) | 9.9 ms | 100/100 |
+| ffplay 3.2 software decode (video only, `-an`) | ~162% of a core | — |
+
+Old breakdown at 480p (thread CPU, 648 MHz): sws_scale 18.8 ms,
+ConvertPixelFormat 2.9, compose 1.1, blit 4.9. Remaining largest item at
+1080p input: ConvertPixelFormat (17 ms at 648 MHz). The device governor is
+`conservative` (~648 MHz under load, 1344 max) and its sysfs knobs are not
+writable, so the comparison normalizes by measured average frequency.
