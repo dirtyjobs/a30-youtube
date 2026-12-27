@@ -336,6 +336,37 @@ Rebuilt binary sha256 `96bca74d06db94d6710dd52905c95f80aaf3cd796302deddbd0cda507
   `youtube_a30.py`/`player.py` installed in /mnt/SDCARD/App/YouTubeA30
   (v1.13 backups in /mnt/SDCARD/.bench/yt_*.v113). Released as v1.14.
 
+## 2026-12-27: channel search + Twitch-style grid rows
+
+- Home rows: `Search...`, `Search channels...`, `Quality: ...` + recents.
+- Channel search = innertube `search` with `params: EgIQAg==` (channel
+  filter) via curl, 0.5-0.7 s, 20 channels (`_channel_search`): channelRenderer
+  channelId + title; `videoCountText` = "15.8M subscribers",
+  `subscriberCountText` = "@LofiGirl" (fields as returned, subs first).
+  Channel list = plain list_screen rows `Name · 15.8M subscribers`.
+- A on a channel -> `_channel_videos(cid, token)` = innertube `browse`
+  (`browseId` + `params: EgZ2aWRlb3PyBgQKAjoA` Videos tab) or `continuation`
+  token. Videos are `lockupViewModel` cards now (VideoRenderer is gone from
+  this surface; kept as fallback): contentId, contentType
+  LOCKUP_CONTENT_TYPE_VIDEO, lockupMetadataViewModel.title.content,
+  metadataParts "781K views" / "12 days ago", duration from
+  thumbnailBadgeViewModel.text ("1:05:48"). Row sub = `views · age · dur`.
+- Cursor: `_grid_token(data)` = last continuationItemRenderer token inside
+  `richGridRenderer.contents` (page 1) or
+  `onResponseReceivedActions.appendContinuationItemsAction.continuationItems`
+  (later); a token picked from elsewhere in the tree returned an empty page.
+  Probe: Lofi Girl 30/page, 0.46-0.80 s per page, 4 pages + 8 (cursor None).
+- Grid row layout now matches the Twitch app (v1.10 fix): block = 1-line
+  24 px title + 18 px DESCRIPTIVE_LIST_DESCRIPTION sub line, limited to
+  ROW_H-8 and centred; sub/placeholder colour `_dim(LIST, 0.72)`.
+- Resume json gained `src` ("search"/"chan"), `cid`, `cursor`; old files
+  default to search, a chan resume without cid is rejected. `run()`'s grid
+  loop calls `more_fn(nxt) -> (rows, has_more)`; channel mode pages with the
+  cursor and hides the More row when the cursor is gone.
+- Note: the local ~/Projects/a30-youtube on Box is NOT a git repo; commits are
+  made in cybertron:~/a30repo-sync2 (sync the tree over, then commit/push
+  there).
+
 ## Open
 
 - Buffering frame only shown while restarting; no progress bar.

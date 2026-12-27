@@ -1,6 +1,8 @@
 """YouTube for the Miyoo A30 (Spruce 4.7.0) - runs inside PyUI via pyuiEntry.
 
-Search terms only (PyUI's own on-screen keyboard) -> yt-dlp ytsearch list ->
+Search terms (PyUI's own on-screen keyboard) -> innertube search list, or
+"Search channels..." -> innertube channel search -> channel list -> that
+channel's Videos tab (innertube browse, cursor-paged) ->
 thumbnail result rows (thumb left, text right, 4 visible, thumbs load in as
 you scroll) -> pick a result -> resolve H.264 (height <= quality.txt,
                     default 480p) + m4a URLs -> write
@@ -70,6 +72,14 @@ def _clean(text):
         else:
             out.append(" ")
     return " ".join("".join(out).split())
+
+
+def _dim(color, k=0.72):
+    """Dimmed version of a text colour: readable secondary text on black."""
+    try:
+        return (int(color[0] * k), int(color[1] * k), int(color[2] * k))
+    except Exception:
+        return (176, 170, 148)
 
 
 def _log(msg):
@@ -335,14 +345,14 @@ class _Ui:
         tx = TEXT_X
         tw = self.w - tx - 8
         lh_list = Display.get_line_height(FontPurpose.LIST)
-        lh_msg = Display.get_line_height(FontPurpose.MESSAGE)
+        lh_sub = Display.get_line_height(FontPurpose.DESCRIPTIVE_LIST_DESCRIPTION)
         for i in range(top_idx, last):
             item = rows[i]
             y = y0 + (i - top_idx) * ROW_H
             selected = (i == sel)
             tcol = (Theme.text_color_selected(FontPurpose.LIST) if selected
                     else Theme.text_color(FontPurpose.LIST))
-            scol = Theme.text_color(FontPurpose.MESSAGE)
+            subcol = _dim(Theme.text_color(FontPurpose.LIST), 0.72)
             if selected:
                 try:
                     Display.render_box(tcol, 2, y, self.w - 4, 2)
@@ -367,13 +377,22 @@ class _Ui:
                         Display.render_box((48, 48, 48), THUMB_X, y + 3, THUMB_W, THUMB_H)
                         Display.render_text(
                             text=self.fit(item.get("title", ""), THUMB_W - 12, FontPurpose.MESSAGE),
-                            x=THUMB_X + 6, y=y + 3 + THUMB_H // 2, color=scol,
+                            x=THUMB_X + 6, y=y + 3 + THUMB_H // 2, color=subcol,
                             purpose=FontPurpose.MESSAGE,
                             render_mode=RenderMode.MIDDLE_LEFT_ALIGNED)
                     except Exception:
                         pass
-                ty = y + 4
-                for ln in self.wrap(item.get("title", ""), tw, FontPurpose.LIST, 2):
+                # Title (+ dimmer channel/viewers line) must fit INSIDE the row:
+                # the selection outline's bottom bar is at y + ROW_H - 3, so
+                # the block is limited to (ROW_H - 8) px and centred vertically
+                # (same layout as the Twitch app's grid).
+                sub = " · ".join(x for x in (item.get("channel"), item.get("duration")) if x)
+                sub_h = lh_sub if sub else 0
+                max_title = max(1, min(2, (ROW_H - 8 - sub_h) // lh_list))
+                title_lines = self.wrap(item.get("title", ""), tw, FontPurpose.LIST, max_title)
+                block_h = len(title_lines) * lh_list + sub_h
+                ty = y + max(2, (ROW_H - block_h) // 2)
+                for ln in title_lines:
                     try:
                         Display.render_text(text=ln, x=tx, y=ty, color=tcol,
                                             purpose=FontPurpose.LIST,
@@ -381,13 +400,11 @@ class _Ui:
                     except Exception:
                         pass
                     ty += lh_list
-                sub = " · ".join(x for x in (item.get("channel"), item.get("duration")) if x)
                 if sub:
-                    sy = max(ty + 2, y + ROW_H - 4 - lh_msg)
                     try:
-                        Display.render_text(text=self.fit(sub, tw, FontPurpose.MESSAGE),
-                                            x=tx, y=sy, color=scol,
-                                            purpose=FontPurpose.MESSAGE,
+                        Display.render_text(text=self.fit(sub, tw, FontPurpose.DESCRIPTIVE_LIST_DESCRIPTION),
+                                            x=tx, y=ty + 1, color=subcol,
+                                            purpose=FontPurpose.DESCRIPTIVE_LIST_DESCRIPTION,
                                             render_mode=RenderMode.TOP_LEFT_ALIGNED)
                     except Exception:
                         pass
@@ -452,6 +469,165 @@ def _direct_search(query, count):
 
     walk(json.loads(p.stdout or "{}"))
     return rows[:count]
+
+
+CHANNEL_SEARCH_PARAMS = "EgIQAg%3D%3D"
+CHANNEL_VIDEOS_PARAMS = "EgZ2aWRlb3PyBgQKAjoA"
+
+
+def _innertube(path, body):
+    """POST a youtubei request with curl; returns the parsed JSON ({} on junk)."""
+    p = subprocess.run([CURL, "-s", "--max-time", "15", "-X", "POST",
+                        "-H", "Content-Type: application/json",
+                        "-H", "User-Agent: " + UA_WEB, "-d", json.dumps(body),
+                        "https://www.youtube.com/youtubei/v1/%s?prettyPrint=false" % path],
+                       capture_output=True, text=True, timeout=22, env=_env())
+    try:
+        return json.loads(p.stdout or "{}")
+    except Exception:
+        return {}
+
+
+def _channel_search(query, count=20):
+    """Channel rows from the innertube channel-filtered search (~0.5 s)."""
+    data = _innertube("search", {"context": {"client": WEB_CLIENT}, "query": query,
+                                 "params": CHANNEL_SEARCH_PARAMS})
+    out, seen = [], set()
+
+    def walk(o):
+        if isinstance(o, dict):
+            cr = o.get("channelRenderer")
+            if isinstance(cr, dict) and cr.get("channelId"):
+                cid = cr["channelId"]
+                if cid not in seen:
+                    seen.add(cid)
+                    title = cr.get("title") or {}
+                    name = (title.get("simpleText")
+                            or "".join(r.get("text", "") for r in (title.get("runs") or [])))
+                    subs = (cr.get("videoCountText") or {}).get("simpleText", "")
+                    handle = (cr.get("subscriberCountText") or {}).get("simpleText", "")
+                    out.append({"id": cid, "name": name or cid, "sub": subs or handle})
+                return
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for x in o:
+                walk(x)
+
+    walk(data)
+    return out[:count]
+
+
+def _lockup_row(lv):
+    """One lockupViewModel (the current YouTube video card) -> grid row."""
+    md = ((lv.get("metadata") or {}).get("lockupMetadataViewModel")) or {}
+    title = (md.get("title") or {}).get("content") or lv.get("contentId", "")
+    parts = []
+    rows_md = (((md.get("metadata") or {}).get("contentMetadataViewModel")) or {}).get("metadataRows") or []
+    for r in rows_md:
+        for pt in (r.get("metadataParts") or []):
+            t = (pt.get("text") or {}).get("content")
+            if t:
+                parts.append(t)
+    dur = [""]
+
+    def bwalk(x):
+        if isinstance(x, dict):
+            b = x.get("thumbnailBadgeViewModel")
+            if isinstance(b, dict):
+                t = (b.get("text") or "").strip()
+                if t and ":" in t and any(ch.isdigit() for ch in t):
+                    dur[0] = t
+            for v in x.values():
+                bwalk(v)
+        elif isinstance(x, list):
+            for y in x:
+                bwalk(y)
+
+    bwalk(lv.get("contentImage"))
+    return {"id": lv.get("contentId", ""), "title": title,
+            "channel": " · ".join(parts[:2]), "duration": dur[0]}
+
+
+def _channel_videos(cid, token=None):
+    """A channel's Videos tab: {"rows": [...], "cursor": next_token_or_None}."""
+    if token:
+        data = _innertube("browse", {"context": {"client": WEB_CLIENT},
+                                     "continuation": token})
+    else:
+        data = _innertube("browse", {"context": {"client": WEB_CLIENT},
+                                     "browseId": cid,
+                                     "params": CHANNEL_VIDEOS_PARAMS})
+    rows, seen = [], set()
+
+    def walk(o):
+        if isinstance(o, dict):
+            lv = o.get("lockupViewModel")
+            if (isinstance(lv, dict) and lv.get("contentId")
+                    and lv.get("contentType") == "LOCKUP_CONTENT_TYPE_VIDEO"):
+                vid = lv["contentId"]
+                if vid not in seen:
+                    seen.add(vid)
+                    rows.append(_lockup_row(lv))
+                return
+            vr = o.get("videoRenderer")
+            if isinstance(vr, dict) and vr.get("videoId"):
+                vid = vr["videoId"]
+                if vid not in seen:
+                    seen.add(vid)
+                    rows.append({
+                        "id": vid,
+                        "title": "".join(r.get("text", "")
+                                         for r in ((vr.get("title") or {}).get("runs") or [])) or vid,
+                        "channel": (vr.get("viewCountText") or {}).get("simpleText", ""),
+                        "duration": (vr.get("lengthText") or {}).get("simpleText", ""),
+                    })
+                return
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for x in o:
+                walk(x)
+
+    walk(data)
+    return {"rows": rows, "cursor": _grid_token(data)}
+
+
+def _grid_token(data):
+    """Continuation token of the videos grid (page 1 browse or continuation)."""
+    def tok_of(item):
+        cir = (item or {}).get("continuationItemRenderer")
+        if not isinstance(cir, dict):
+            return None
+        return (((cir.get("continuationEndpoint") or {})
+                 .get("continuationCommand")) or {}).get("token")
+
+    # continuation response: actions -> appendContinuationItemsAction
+    for a in (data.get("onResponseReceivedActions") or []):
+        if not isinstance(a, dict):
+            continue
+        for key in ("appendContinuationItemsAction",
+                    "reloadContinuationItemsCommand"):
+            act = a.get(key)
+            if isinstance(act, dict):
+                for item in reversed(act.get("continuationItems") or []):
+                    tok = tok_of(item)
+                    if tok:
+                        return tok
+    # first page: tabs -> tabRenderer.content.richGridRenderer.contents
+    try:
+        tabs = data["contents"]["twoColumnBrowseResultsRenderer"]["tabs"]
+    except Exception:
+        tabs = []
+    for t in tabs:
+        grid = ((t.get("tabRenderer") or {}).get("content") or {}).get("richGridRenderer")
+        if not isinstance(grid, dict):
+            continue
+        for item in reversed(grid.get("contents") or []):
+            tok = tok_of(item)
+            if tok:
+                return tok
+    return None
 
 
 _worker = None
@@ -623,12 +799,14 @@ def _busy(ui, title, line, sub, fn):
     return box.get("r")
 
 
-def _save_resume(term, results, page, sel, top_idx):
+def _save_resume(term, results, page, sel, top_idx, src="search", cid="",
+                 cursor=None):
     """State for coming back to this results grid after playback ends."""
     try:
         with open(RESUME_FILE, "w") as f:
             json.dump({"term": term, "results": results, "page": page,
-                       "sel": sel, "top_idx": top_idx, "ts": time.time()}, f)
+                       "sel": sel, "top_idx": top_idx, "src": src, "cid": cid,
+                       "cursor": cursor, "ts": time.time()}, f)
     except OSError:
         pass
 
@@ -651,6 +829,11 @@ def _take_resume():
         d["page"] = max(1, int(d.get("page", 1)))
         d["sel"] = max(0, min(int(d.get("sel", 0)), len(res) - 1))
         d["top_idx"] = max(0, int(d.get("top_idx", 0)))
+        d["src"] = d.get("src") if d.get("src") in ("search", "chan") else "search"
+        d["cid"] = d.get("cid") or ""
+        d["cursor"] = d.get("cursor") or None
+        if d["src"] == "chan" and not d["cid"]:
+            return None
     except Exception:
         return None
     return d
@@ -682,15 +865,55 @@ def _quality_flow(ui):
         top_idx = ui.scroll(sel, top_idx)
 
 
+def _choose_channel(ui):
+    """Channel search: OSK -> channel list -> pick. Returns (name, cid) | None."""
+    term = (OnScreenKeyboard().get_input("Search channels", starting_text="") or "").strip()
+    if not term:
+        return None
+    ui.message("YouTube", "Searching channels...", ui.cut(term))
+    _log("channel search %r" % term)
+    try:
+        chans = _busy(ui, "YouTube", "Searching channels", ui.cut(term),
+                      lambda: _channel_search(term))
+    except Exception as e:
+        _log("channel search failed: %s" % e)
+        ui.message("YouTube", "Search failed", ui.cut(str(e)))
+        time.sleep(2.5)
+        return None
+    if not chans:
+        ui.message("YouTube", "No channels", ui.cut(term))
+        time.sleep(2.5)
+        return None
+    labels = [c["name"] + (" · " + c["sub"] if c["sub"] else "") for c in chans]
+    sel, top_idx = 0, 0
+    while True:
+        ui.list_screen(ui.cut("Channels: " + term), labels, sel, top_idx,
+                       footer="A: videos   B: back")
+        if not Controller.get_input():
+            time.sleep(0.03)
+            continue
+        inp = Controller.last_input()
+        if inp == ControllerInput.B:
+            return None
+        if inp == ControllerInput.DPAD_UP:
+            sel = len(labels) - 1 if sel <= 0 else sel - 1
+        elif inp == ControllerInput.DPAD_DOWN:
+            sel = 0 if sel >= len(labels) - 1 else sel + 1
+        elif inp == ControllerInput.A:
+            return chans[sel]["name"], chans[sel]["id"]
+        top_idx = ui.scroll(sel, top_idx)
+
+
 def _choose_search(ui):
-    """Home list (Search... + recents) -> keyboard -> yt-dlp search.
-    Returns (term, results) or None when the user backs out of the home list."""
+    """Home list -> keyboard search, channel search, quality or a recent term.
+    Returns ("search", term, rows) | ("chan", channel, cid, rows, cursor) | None."""
     while True:
         recent = _load_recent()
-        rows = (["Search...", "Quality: " + _quality_label(_load_quality())]
+        rows = (["Search...", "Search channels...",
+                 "Quality: " + _quality_label(_load_quality())]
                 + recent)
         sel, top_idx = 0, 0
-        term = None
+        what, term = None, None
         while True:
             ui.list_screen("YouTube", rows, sel, top_idx, footer="A: select   B: exit")
             if not Controller.get_input():
@@ -706,20 +929,42 @@ def _choose_search(ui):
             elif inp == ControllerInput.A:
                 if sel == 0:
                     term = OnScreenKeyboard().get_input("Search YouTube", starting_text="")
+                    what = "search"
                 elif sel == 1:
+                    what = "chan"
+                elif sel == 2:
                     _quality_flow(ui)
                     break
                 else:
                     term = rows[sel]
+                    what = "search"
                 term = (term or "").strip()
-                if not term:
-                    break
-                _save_recent(term)
                 break
             top_idx = ui.scroll(sel, top_idx)
-        if not term:
+        if what == "chan":
+            picked = _choose_channel(ui)
+            if not picked:
+                continue
+            name, cid = picked
+            ui.message("YouTube", "Loading videos...", ui.cut(name))
+            _log("channel videos %s %r" % (cid, name))
+            try:
+                res = _busy(ui, "YouTube", "Loading videos", ui.cut(name),
+                            lambda: _channel_videos(cid))
+            except Exception as e:
+                _log("channel videos failed: %s" % e)
+                ui.message("YouTube", "Could not load channel", ui.cut(str(e)))
+                time.sleep(2.5)
+                continue
+            ch_rows = (res or {}).get("rows") or []
+            if not ch_rows:
+                ui.message("YouTube", "No videos", ui.cut(name))
+                time.sleep(2.5)
+                continue
+            return ("chan", name, cid, ch_rows, (res or {}).get("cursor"))
+        if not term or what != "search":
             continue
-
+        _save_recent(term)
         ui.message("YouTube", "Searching...", ui.cut(term))
         _log("search %r" % term)
         try:
@@ -733,7 +978,7 @@ def _choose_search(ui):
             ui.message("YouTube", "No results", ui.cut(term))
             time.sleep(2.5)
             continue
-        return term, results
+        return ("search", term, results)
 
 
 def run(**kwargs):
@@ -754,6 +999,9 @@ def run(**kwargs):
             page = resume["page"]
             sel = resume["sel"]
             top_idx = resume["top_idx"]
+            src = resume.get("src", "search")
+            cid = resume.get("cid", "")
+            cur = {"cursor": resume.get("cursor")}
             _log("resume %r sel %d page %d (%d rows)" % (term, sel, page, len(results)))
             resume = None
         else:
@@ -761,14 +1009,34 @@ def run(**kwargs):
             if picked is None:
                 _log("close")
                 return
-            term, results = picked
+            if picked[0] == "chan":
+                src, term, cid, results, cursor = picked
+                cur = {"cursor": cursor}
+            else:
+                src, cid = "search", ""
+                _, term, results = picked
+                cur = {"cursor": None}
             page, sel, top_idx = 1, 0, 0
+
+        more_ok = True
+        if src == "chan":
+            heading = ui.cut("Channel: " + term)
+
+            def more_fn(nxt, _cid=cid, _cur=cur):
+                res = _channel_videos(_cid, _cur["cursor"])
+                _cur["cursor"] = res["cursor"]
+                return res["rows"], res["cursor"] is not None
+        else:
+            heading = ui.cut("Results: " + term)
+
+            def more_fn(nxt, _term=term):
+                return _search_page(_term, nxt), True
 
         # ---- thumbnail rows: results + "More results (page N)" entry
         back_to_search = False
         state = None
         while not back_to_search:
-            rows = list(results) + [{"page": page + 1}]
+            rows = list(results) + ([{"page": page + 1}] if more_ok else [])
             if sel >= len(rows):
                 sel = len(rows) - 1
             top_idx = ui.scroll(sel, top_idx, ui.rows_visible)
@@ -779,9 +1047,10 @@ def run(**kwargs):
                 if vid:
                     need.append(vid)
                     thumbs.want(vid)
-            snapshot = (sel, top_idx, page, len(results), tuple(thumbs.has(v) for v in need))
+            snapshot = (sel, top_idx, page, len(results), more_ok,
+                        tuple(thumbs.has(v) for v in need))
             if snapshot != state:
-                ui.grid_screen(ui.cut("Results: " + term), rows, sel, top_idx,
+                ui.grid_screen(heading, rows, sel, top_idx,
                                footer="A: play   B: back", thumbs=thumbs)
                 state = snapshot
             if not Controller.get_input():
@@ -805,8 +1074,8 @@ def run(**kwargs):
                     ui.message("YouTube", "Loading page %d" % nxt, ui.cut(term))
                     _log("page %d of %r" % (nxt, term))
                     try:
-                        more = _busy(ui, "YouTube", "Loading page %d" % nxt, ui.cut(term),
-                                     lambda: _search_page(term, nxt))
+                        more, has_more = _busy(ui, "YouTube", "Loading page %d" % nxt,
+                                               ui.cut(term), lambda: more_fn(nxt))
                     except Exception as e:
                         _log("page %d failed: %s" % (nxt, e))
                         ui.message("YouTube", "Could not load page", ui.cut(str(e)))
@@ -815,15 +1084,21 @@ def run(**kwargs):
                     if not more:
                         ui.message("YouTube", "No more results", ui.cut(term))
                         time.sleep(2.0)
+                        if src == "chan":
+                            more_ok = False
+                            state = None
                         continue
                     results = results + more
                     page = nxt
+                    if not has_more:
+                        more_ok = False
                     sel = len(results) - len(more)
                     top_idx = ui.scroll(sel, top_idx, ui.rows_visible)
                     state = None
                     continue
                 r = item
-                _save_resume(term, results, page, sel, top_idx)
+                _save_resume(term, results, page, sel, top_idx,
+                             src=src, cid=cid, cursor=cur["cursor"])
                 ui.message("YouTube", "Starting...", ui.cut(r["title"]))
                 _log("resolve %s" % r["id"])
                 try:

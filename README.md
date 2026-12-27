@@ -19,6 +19,7 @@ sound and the pad controls everything.
 | Video | Volume rockers | Spruce's `Soft Volume Master` (1 step = 5%; hold repeats) |
 | Results | A | play the selected video / load the next page on the page row |
 | Results | B | back to the search screen |
+| Home | A on `Search channels…` | type a channel name → channel list (name · subscribers) → A → that channel's Videos grid (A plays) |
 | Home | A on `Quality: …` | quality picker: 144p / 240p / 360p / 480p (saved in `quality.txt`, default 480p) |
 | Home | B | leave the app |
 
@@ -28,7 +29,7 @@ Requires **Spruce 4.7.0 on a Miyoo A30**. No file editing, no SSH.
 
 1. Download the latest zip from
    [Releases](https://github.com/dirtyjobs/a30-youtube/releases/latest)
-   (`YouTubeA30-Spruce470-v1.14.zip`).
+   (`YouTubeA30-Spruce470-v1.15.zip`).
 2. Extract it onto the root of the SD card → `/mnt/SDCARD/App/YouTubeA30/…`.
 3. Reboot (or leave and re-enter PyUI). **YouTube** is in the Apps menu.
 
@@ -61,11 +62,21 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
   search / ~17 s resolve) the last one. Page 2+ still goes through yt-dlp's
   `ytsearch(N*12)`.
 - Results are 4 rows of thumbnail + text (thumb 160×90 from
-  `i.ytimg.com/.../mqdefault.jpg`, title up to 2 lines, channel · duration
-  under it). Thumbnails download in the background as you scroll (placeholders
+  `i.ytimg.com/.../mqdefault.jpg`, title on one line, a smaller dim
+  `channel · duration` line under it, the whole block fitted inside the row
+  and centred — the same layout the Twitch app's grid uses, so the selection
+  outline never crosses the text). Thumbnails download in the background as you scroll (placeholders
   first) and are cached in `App/YouTubeA30/thumbs/<id>.jpg`. The last row is
   `>> More results (page N)` — it re-queries `ytsearch(N*12)` and appends the
   next 12 entries (each page costs a bit more, the list is re-fetched).
+- `Search channels…` (home row 1): innertube search with the channel filter
+  (`params: EgIQAg==`, ~0.5-0.7 s) → up to 20 channels (`channelRenderer`:
+  name + subscriber count) → A on one opens its Videos tab via innertube
+  browse (`browseId` + `params: EgZ2aWRlb3PyBgQKAjoA`, ~1 s, 30 videos) — the
+  same thumbnail grid (`lockupViewModel` cards: title, `views · age`,
+  duration), with paging through YouTube's continuation cursor (~0.5-0.8 s
+  per 30). The grid state (channel id + cursor) is saved for the resume
+  after playback like a search.
 - Picking a result saves the grid state (`/tmp/yt_resume.json`) and resolves
   `bv*[height<=N][ext=mp4][vcodec^=avc1]+ba[ext=m4a]` (N from `quality.txt`,
   144–480, default 480) to two URLs, written to `/tmp/yt_play.txt`, and asks
