@@ -298,6 +298,36 @@ Rebuilt binary sha256 `96bca74d06db94d6710dd52905c95f80aaf3cd796302deddbd0cda507
 - `prof.c`/`prof.h` added to the build (dormant unless `YTCEDAR_PROF=1`).
 - Backup of the previous binary on the device: `/mnt/SDCARD/.bench/ytcedar.old`.
 
+## 2026-12-27: direct YouTube resolve/search (trial, uncommitted release)
+
+- **Search** (`youtube_a30.py` `_search` → `_direct_search`): POST
+  `youtubei/v1/search` (WEB client, Chrome UA) through Spruce's curl, walk
+  `videoRenderer` for id/title/channel/duration. Measured **~1.1 s** vs
+  **14.6 s** for `yt-dlp --flat-playlist -J ytsearch12:...`; three calls in a
+  row all returned 21 rows. Response holds ~20 results → page 2
+  (`count > 20`) falls back to yt-dlp.
+- **Resolve** (`_resolve` → `_direct_resolve` → `yresolve.py <vid> <cap>`):
+  innertube `player` with the VISIONOS/IOS clients (the same JS-less client
+  yt-dlp uses here), picking H.264/mp4 ≤ cap + m4a. ~1.4–3 s when it goes
+  through. `player.py resolve_urls` uses it too before the yt-dlp re-resolve.
+- **Bot check is real and probabilistic** (measured on the device):
+  - a fresh player call without a session is refused 100% ("Sign in to
+    confirm you're not a bot") — a session from `sw.js_data` (0.3 s, 3 KB)
+    or the 1.3 MB watch page is required;
+  - with one session, retrying the call (first VISIONOS, then IOS, same
+    cookies) succeeded 6/6 trials in 0.4–2.2 s (1–5 attempts); a fresh
+    session per attempt succeeded 0/24;
+  - curl's TLS stack never got through (0/20) — urllib/OpenSSL does, hence
+    the separate `yresolve.py` (Python + urllib, no yt-dlp import);
+  - after heavy probing from this IP even yt-dlp's default client chain hit
+    "Sign in to confirm you're not a bot" (forcing
+    `youtube:player_client=visionos` got URLs in 20 s), so the fallback must
+    stay yt-dlp and be retried by the re-resolve path.
+- Device state: `yresolve.py`, patched `youtube_a30.py`/`player.py` installed
+  in /mnt/SDCARD/App/YouTubeA30 (backups in /mnt/SDCARD/.bench/yt_*.v113).
+  Not released — watch `youtube-ui.log` (`direct search (N rows)`,
+  `resolve direct <id>`, `... yt-dlp fallback`) for a day before tagging.
+
 ## Open
 
 - Buffering frame only shown while restarting; no progress bar.

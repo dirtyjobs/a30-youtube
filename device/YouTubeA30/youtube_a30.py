@@ -35,6 +35,10 @@ CMD_FILE = "/tmp/cmd_to_run.sh"
 PLAY_SCRIPT = APP_DIR + "/play.sh"
 THUMB_DIR = APP_DIR + "/thumbs"
 CURL = "/mnt/SDCARD/spruce/bin/curl"
+YRESOLVE = APP_DIR + "/yresolve.py"
+UA_WEB = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36")
+WEB_CLIENT = {"clientName": "WEB", "clientVersion": "2.20251229.01.00", "hl": "en", "gl": "US"}
 THUMB_URL = "https://i.ytimg.com/vi/%s/mqdefault.jpg"
 RESUME_FILE = "/tmp/yt_resume.json"
 MARKER = "/tmp/yt_opened"
@@ -410,7 +414,64 @@ class _Ui:
         return max(0, top_idx)
 
 
+def _direct_search(query, count):
+    """(id, title, channel, duration) rows from the innertube search endpoint.
+
+    curl works for this one (search is not behind the bot check); ~1.1 s.
+    First page only: the response carries ~20 videos, so anything past that
+    asks the caller to fall back to yt-dlp's ytsearch.
+    """
+    payload = json.dumps({"context": {"client": WEB_CLIENT}, "query": query,
+                          "params": "EgIQAQ%3D%3D"})
+    p = subprocess.run([CURL, "-s", "--max-time", "15", "-X", "POST",
+                        "-H", "Content-Type: application/json",
+                        "-H", "User-Agent: " + UA_WEB, "-d", payload,
+                        "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"],
+                       capture_output=True, text=True, timeout=22, env=_env())
+    rows = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            vr = o.get("videoRenderer")
+            if isinstance(vr, dict) and vr.get("videoId"):
+                runs = (vr.get("title") or {}).get("runs") or []
+                by = ((vr.get("ownerText") or {}).get("runs")
+                      or (vr.get("longBylineText") or {}).get("runs") or [])
+                rows.append({
+                    "id": vr["videoId"],
+                    "title": "".join(r.get("text", "") for r in runs) or vr["videoId"],
+                    "channel": "".join(r.get("text", "") for r in by),
+                    "duration": (vr.get("lengthText") or {}).get("simpleText", ""),
+                })
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for x in o:
+                walk(x)
+
+    walk(json.loads(p.stdout or "{}"))
+    return rows[:count]
+
+
+def _direct_resolve(vid, cap):
+    """(video_url, audio_url) via yresolve.py (innertube player), or None."""
+    p = subprocess.run([PY, YRESOLVE, vid, str(cap)], capture_output=True,
+                       text=True, timeout=90, env=_env(), cwd=APP_DIR)
+    lines = [l.strip() for l in (p.stdout or "").splitlines() if l.strip()]
+    if p.returncode == 0 and len(lines) >= 2 and lines[0].startswith("http"):
+        return lines[0], lines[1]
+    return None
+
+
 def _search(query, count=RESULTS):
+    try:
+        rows = _direct_search(query, count)
+        if len(rows) >= min(count, 12):
+            _log("direct search (%d rows)" % len(rows))
+            return rows
+        _log("direct search short (%d/%d), yt-dlp fallback" % (len(rows), count))
+    except Exception as e:
+        _log("direct search failed (%s), yt-dlp fallback" % e)
     p = _ytdlp(["--flat-playlist", "-J", "ytsearch%d:%s" % (count, query)], SEARCH_TIMEOUT)
     data = json.loads(p.stdout or "{}")
     out = []
@@ -433,6 +494,14 @@ def _search_page(term, page):
 
 
 def _resolve(vid):
+    try:
+        pair = _direct_resolve(vid, _load_quality())
+        if pair:
+            _log("resolve direct %s" % vid)
+            return pair
+        _log("direct resolve returned nothing, yt-dlp fallback")
+    except Exception as e:
+        _log("direct resolve failed (%s), yt-dlp fallback" % e)
     p = _ytdlp(["-g", "-f", _format_for(_load_quality()),
                 "https://www.youtube.com/watch?v=" + vid], RESOLVE_TIMEOUT)
     lines = [l.strip() for l in (p.stdout or "").splitlines() if l.strip()]

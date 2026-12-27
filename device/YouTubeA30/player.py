@@ -69,8 +69,22 @@ def yt_env():
     return env
 
 
+YRESOLVE = STREAM + "/yresolve.py"
+
+
 def resolve_urls(vid):
     """Fresh googlevideo URLs for a video id (used when the first pair 403s)."""
+    try:
+        p = subprocess.run([PY, YRESOLVE, vid, str(_quality_height())],
+                           capture_output=True, text=True, timeout=90,
+                           env=yt_env(), cwd=STREAM)
+        lines = [l.strip() for l in (p.stdout or "").splitlines() if l.strip()]
+        if p.returncode == 0 and len(lines) >= 2 and lines[0].startswith("http"):
+            log("re-resolve direct")
+            return lines[0], lines[1]
+        log("re-resolve direct rc=%s, yt-dlp fallback" % p.returncode)
+    except Exception as e:
+        log("re-resolve direct failed: %s" % e)
     try:
         p = subprocess.run([PY, YTDLP, "-g", "-f", _format(), "--no-warnings",
                             "https://www.youtube.com/watch?v=" + vid],
