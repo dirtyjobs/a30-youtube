@@ -36,6 +36,7 @@ PLAY_SCRIPT = APP_DIR + "/play.sh"
 THUMB_DIR = APP_DIR + "/thumbs"
 CURL = "/mnt/SDCARD/spruce/bin/curl"
 YRESOLVE = APP_DIR + "/yresolve.py"
+YTWORKER = APP_DIR + "/ytworker.py"
 UA_WEB = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
           "(KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36")
 WEB_CLIENT = {"clientName": "WEB", "clientVersion": "2.20251229.01.00", "hl": "en", "gl": "US"}
@@ -453,6 +454,64 @@ def _direct_search(query, count):
     return rows[:count]
 
 
+_worker = None
+_worker_lock = threading.Lock()
+
+
+def _worker_start():
+    """Warm yt-dlp worker process (imports yt_dlp once, ~7 s on the A30)."""
+    global _worker
+    if _worker is not None and _worker.poll() is None:
+        return _worker
+    try:
+        _worker = subprocess.Popen([PY, YTWORKER], stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   text=True, bufsize=1, env=_env(), cwd=APP_DIR)
+        return _worker
+    except Exception as e:
+        _log("ytworker start failed: %s" % e)
+        _worker = None
+        return None
+
+
+def _worker_request(req, timeout=180):
+    """One JSON request/response on the warm worker; None if it fails."""
+    global _worker
+    with _worker_lock:
+        p = _worker_start()
+        if not p:
+            return None
+        try:
+            p.stdin.write(json.dumps(req) + "\n")
+            p.stdin.flush()
+            import select
+            r, _, _ = select.select([p.stdout], [], [], timeout)
+            if not r:
+                _log("ytworker timeout (%s)" % req.get("op"))
+                p.kill()
+                _worker = None
+                return None
+            line = p.stdout.readline()
+            if not line:
+                _worker = None
+                return None
+            return json.loads(line)
+        except Exception as e:
+            _log("ytworker error: %s" % e)
+            try:
+                p.kill()
+            except Exception:
+                pass
+            _worker = None
+            return None
+
+
+def _worker_preload():
+    """Pay the yt_dlp import while the user is still browsing."""
+    threading.Thread(target=_worker_request, args=({"op": "ping"}, 90),
+                     daemon=True).start()
+
+
 def _direct_resolve(vid, cap):
     """(video_url, audio_url) via yresolve.py (innertube player), or None."""
     p = subprocess.run([PY, YRESOLVE, vid, str(cap)], capture_output=True,
@@ -469,9 +528,14 @@ def _search(query, count=RESULTS):
         if len(rows) >= min(count, 12):
             _log("direct search (%d rows)" % len(rows))
             return rows
-        _log("direct search short (%d/%d), yt-dlp fallback" % (len(rows), count))
+        _log("direct search short (%d/%d), trying ytworker" % (len(rows), count))
     except Exception as e:
-        _log("direct search failed (%s), yt-dlp fallback" % e)
+        _log("direct search failed (%s), trying ytworker" % e)
+    r = _worker_request({"op": "search", "q": query, "n": count})
+    if r and r.get("ok") and r.get("rows") and len(r["rows"]) >= min(count, 12):
+        _log("ytworker search (%d rows)" % len(r["rows"]))
+        return r["rows"]
+    _log("ytworker search unavailable, yt-dlp subprocess fallback")
     p = _ytdlp(["--flat-playlist", "-J", "ytsearch%d:%s" % (count, query)], SEARCH_TIMEOUT)
     data = json.loads(p.stdout or "{}")
     out = []
@@ -494,15 +558,21 @@ def _search_page(term, page):
 
 
 def _resolve(vid):
+    cap = _load_quality()
     try:
-        pair = _direct_resolve(vid, _load_quality())
+        pair = _direct_resolve(vid, cap)
         if pair:
             _log("resolve direct %s" % vid)
             return pair
-        _log("direct resolve returned nothing, yt-dlp fallback")
+        _log("direct resolve returned nothing, trying ytworker")
     except Exception as e:
-        _log("direct resolve failed (%s), yt-dlp fallback" % e)
-    p = _ytdlp(["-g", "-f", _format_for(_load_quality()),
+        _log("direct resolve failed (%s), trying ytworker" % e)
+    r = _worker_request({"op": "resolve", "id": vid, "h": cap})
+    if r and r.get("ok") and r.get("v") and r.get("a"):
+        _log("ytworker resolve %s" % vid)
+        return r["v"], r["a"]
+    _log("ytworker resolve unavailable, yt-dlp subprocess fallback")
+    p = _ytdlp(["-g", "-f", _format_for(cap),
                 "https://www.youtube.com/watch?v=" + vid], RESOLVE_TIMEOUT)
     lines = [l.strip() for l in (p.stdout or "").splitlines() if l.strip()]
     if len(lines) < 2:
@@ -668,6 +738,7 @@ def _choose_search(ui):
 
 def run(**kwargs):
     _log("open")
+    _worker_preload()
     try:
         with open(MARKER, "w") as f:
             f.write(str(os.getpid()))

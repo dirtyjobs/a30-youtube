@@ -28,7 +28,7 @@ Requires **Spruce 4.7.0 on a Miyoo A30**. No file editing, no SSH.
 
 1. Download the latest zip from
    [Releases](https://github.com/dirtyjobs/a30-youtube/releases/latest)
-   (`YouTubeA30-Spruce470-v1.13.zip`).
+   (`YouTubeA30-Spruce470-v1.14.zip`).
 2. Extract it onto the root of the SD card → `/mnt/SDCARD/App/YouTubeA30/…`.
 3. Reboot (or leave and re-enter PyUI). **YouTube** is in the Apps menu.
 
@@ -54,7 +54,12 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
 
 ## How it works
 
-- PyUI app resolves `ytsearch12:<terms>` with yt-dlp (`--flat-playlist -J`).
+- Search does not wait on yt-dlp any more: the innertube search endpoint via
+  Spruce's curl answers in ~1 s (page 1, ~20 results); a warm `ytworker.py`
+  process (imports yt-dlp once when the app opens; ~9 s per search, ~7 s per
+  resolve) is the next fallback, and the one-shot `yt-dlp` subprocess (~15 s
+  search / ~17 s resolve) the last one. Page 2+ still goes through yt-dlp's
+  `ytsearch(N*12)`.
 - Results are 4 rows of thumbnail + text (thumb 160×90 from
   `i.ytimg.com/.../mqdefault.jpg`, title up to 2 lines, channel · duration
   under it). Thumbnails download in the background as you scroll (placeholders
@@ -63,8 +68,13 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
   next 12 entries (each page costs a bit more, the list is re-fetched).
 - Picking a result saves the grid state (`/tmp/yt_resume.json`) and resolves
   `bv*[height<=N][ext=mp4][vcodec^=avc1]+ba[ext=m4a]` (N from `quality.txt`,
-  144–480, default 480) to two URLs, written to
-  `/tmp/yt_play.txt`, and asks Spruce for a handoff through `/tmp/cmd_to_run.sh`.
+  144–480, default 480) to two URLs, written to `/tmp/yt_play.txt`, and asks
+  Spruce for a handoff through `/tmp/cmd_to_run.sh`. Resolve order: `yresolve.py`
+  (innertube `player`, ~1.5 s when YouTube's bot check lets it through) →
+  `ytworker.py` (~7 s) → `yt-dlp` subprocess. YouTube's check is flaky
+  ("Sign in to confirm you're not a bot"): the direct path needs a session
+  from `sw.js_data` and client rotation, the worker retries with the
+  `visionos` client, and both fall through to yt-dlp.
 - `player.py` runs Spruce's static `ffmpeg` to mux both URLs into MPEG-TS on a
   pipe → `bin/ytcedar` demuxes it, decodes H.264 on the Cedar VE, scales/rotates
   onto `/dev/fb0` and plays AAC through SDL2/ALSA. `player.py` owns the pad

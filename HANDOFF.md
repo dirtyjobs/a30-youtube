@@ -323,10 +323,18 @@ Rebuilt binary sha256 `96bca74d06db94d6710dd52905c95f80aaf3cd796302deddbd0cda507
     "Sign in to confirm you're not a bot" (forcing
     `youtube:player_client=visionos` got URLs in 20 s), so the fallback must
     stay yt-dlp and be retried by the re-resolve path.
-- Device state: `yresolve.py`, patched `youtube_a30.py`/`player.py` installed
-  in /mnt/SDCARD/App/YouTubeA30 (backups in /mnt/SDCARD/.bench/yt_*.v113).
-  Not released — watch `youtube-ui.log` (`direct search (N rows)`,
-  `resolve direct <id>`, `... yt-dlp fallback`) for a day before tagging.
+- **Warm yt-dlp worker** (`ytworker.py`): the zipapp imports straight from
+  its path (`sys.path.insert(0, ".../yt-dlp")`, 7.1 s) so a long-lived
+  process imports yt_dlp once when the app opens (`_worker_preload()` in
+  `run()`), then answers JSON lines: ping 7.2 s (the import), search 8.8 s,
+  resolve 7.0-7.7 s (client retries: default → `visionos` → `visionos,ios`
+  on the bot check). `_search`/`_resolve` use direct → worker → one-shot
+  yt-dlp subprocess. Integration test through the real `youtube_a30` module
+  (PyUI imports stubbed): `_search` 0.97 s, `_resolve` 1.57 s (direct),
+  next `_resolve` 5.5 s (worker).
+- Device state: `yresolve.py`, `ytworker.py`, patched
+  `youtube_a30.py`/`player.py` installed in /mnt/SDCARD/App/YouTubeA30
+  (v1.13 backups in /mnt/SDCARD/.bench/yt_*.v113). Released as v1.14.
 
 ## Open
 
