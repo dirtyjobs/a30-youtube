@@ -97,11 +97,12 @@ SDL2 (`spruce/a30/sdl2`), `spruce/scripts/long_task.sh` and ALSA
   (innertube `player`, ~1.5 s when YouTube's bot check lets it through) →
   `ytworker.py` (~7 s) → `yt-dlp` subprocess. YouTube's check is flaky
   ("Sign in to confirm you're not a bot"): the direct path needs a session
-  from `sw.js_data` and retries across the VISIONOS/IOS clients, the worker
-  retries with the `visionos` client, and both fall through to yt-dlp. When
-  only the IOS client answers, googlevideo tends to 403 the URLs ffmpeg
-  fetches (`Range: bytes=0-`), which shows up as "start failed, re-resolving"
-  — the retry clears it (see HANDOFF Gotchas).
+  from `sw.js_data` and retries the VISIONOS client (the IOS client is not
+  used: googlevideo 403s its URLs to ffmpeg's `Range: bytes=0-`), the worker
+  retries with the `visionos` client, and both fall through to yt-dlp. A
+  resulting URL is probed with the same open-ended Range before it is
+  accepted; `player.py` also re-resolves once on a failed start (see HANDOFF
+  Gotchas).
 - The decoder pads frames to macroblocks; `ytcedar` presents only the valid
   rectangle (`nRightOffset`/`nBottomOffset`), so 144p/240p (and 160p on Twitch)
   no longer show the green padding column on the right.

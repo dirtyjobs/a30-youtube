@@ -43,11 +43,13 @@ IOS_CLIENT = {
     "osName": "iPhone", "osVersion": "18.3.2.22D82",
     "hl": "en", "timeZone": "UTC", "utcOffsetMinutes": 0,
 }
-# The bot check trips ~half of the calls; alternating the two JS-free clients
-# on the same session was the combination that got through in 6/6 trials
-# (VISIONOS alone missed occasionally even after 8 attempts).
-CLIENTS = [("VISIONOS", VIS_CLIENT, UA_VIS, "101", "1.02"),
-           ("IOS", IOS_CLIENT, UA_IOS, "5", "20.11.6")]
+# Only the VISIONOS client. The IOS client still answers the player call when
+# the bot check trips VISIONOS, but googlevideo refuses its formats to a
+# plain HTTP client: no Range / open-ended "Range: bytes=0-" -> 403, only a
+# bounded range gets 206, and ffmpeg always sends "Range: bytes=0-". So an
+# IOS URL plays back as "403, app bounces to the menu"; retry VISIONOS with a
+# fresh session instead (the app's yt-dlp worker is the fallback).
+CLIENTS = [("VISIONOS", VIS_CLIENT, UA_VIS, "101", "1.02")]
 PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
 
 
@@ -125,10 +127,28 @@ def _pick(formats, cap):
     return vid[2], aud[1]
 
 
+def _playable(op, url, ua):
+    """Probe exactly what ffmpeg will send: an open-ended "Range: bytes=0-"
+    (googlevideo answers 403 to that for formats it will not serve, e.g. the
+    IOS client's, while a bounded range would hide the problem)."""
+    try:
+        req = urllib.request.Request(url, headers={
+            "User-Agent": ua, "Range": "bytes=0-"})
+        r = op.open(req, timeout=10)
+        r.read(64)
+        code = getattr(r, "status", None) or r.getcode()
+        r.close()
+        return code in (200, 206)
+    except Exception:
+        return False
+
+
 def _attempts(op, vid, visitor, cap, n):
-    """Rotate the clients over the same session; first usable pair wins."""
+    """Rotate the clients over the same session; first usable pair wins.
+    A pair only counts when a Range probe says googlevideo will serve it."""
     for i in range(n):
-        d = _player(op, vid, visitor, CLIENTS[i % len(CLIENTS)])
+        client = CLIENTS[i % len(CLIENTS)]
+        d = _player(op, vid, visitor, client)
         if not d:
             continue
         st = (d.get("playabilityStatus") or {}).get("status")
@@ -136,7 +156,10 @@ def _attempts(op, vid, visitor, cap, n):
             fmts = (d.get("streamingData") or {}).get("adaptiveFormats") or []
             pair = _pick(fmts, cap)
             if pair:
-                return pair
+                if _playable(op, pair[0], client[2]) and _playable(op, pair[1], client[2]):
+                    return pair
+                print("yresolve: %s URLs refused (403), next attempt" % client[0],
+                      file=sys.stderr)
         elif st not in ("LOGIN_REQUIRED", "CONTENT_CHECK_REQUIRED", None):
             return None        # unplayable / removed: yt-dlp can explain it
     return None
@@ -145,12 +168,12 @@ def _attempts(op, vid, visitor, cap, n):
 def resolve(vid, cap):
     op = _session()
     visitor = _visitor(op, vid)
-    pair = _attempts(op, vid, visitor, cap, 8)
+    pair = _attempts(op, vid, visitor, cap, 12)
     if pair:
         return pair
     # the check tripped on every try: refresh the session from the watch page
     visitor = _visitor_page(op, vid)
-    return _attempts(op, vid, visitor, cap, 4)
+    return _attempts(op, vid, visitor, cap, 6)
 
 
 def main():

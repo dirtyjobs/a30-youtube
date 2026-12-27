@@ -202,10 +202,12 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   through the **IOS** client answer a *bounded* range (`Range: bytes=0-1023`
   → 206) but 403 ffmpeg's open-ended `Range: bytes=0-` (and sometimes carry
   `rwd=1`); VISIONOS-client URLs usually play but now and then 403 the same
-  way. `yresolve.py` still rotates VISIONOS → IOS and does not probe URLs
-  (a probe + VISIONOS-only tweak was tried and reverted); when a start fails
-  `player.py` logs `start failed, re-resolving` and the retry normally clears
-  it. Also: when ffmpeg fails to open, ytcedar gets an empty pipe and dies
+  way. Since 2026-12-27 `yresolve.py` is VISIONOS-only and probes both URLs
+  with an open-ended `Range: bytes=0-` before accepting a pair (logs
+  `yresolve: VISIONOS URLs refused (403), next attempt`, up to 12 attempts
+  then 6 after the watch-page refresh; the yt-dlp worker is the fallback);
+  `player.py` still re-resolves once on a failed start (`start failed,
+  re-resolving`). Also: when ffmpeg fails to open, ytcedar gets an empty pipe and dies
   with SIGFPE (`ytcedar_rc=-8 ffmpeg_rc=8`) — the player retries the start,
   so it is harmless, just noisy.
 - **ffplay 3.2 has no joystick support**; patched (gamepad pause/quit/seek/vol)
