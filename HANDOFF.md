@@ -1,6 +1,6 @@
 # HANDOFF — a30-youtube
 
-_Last updated 2026-12-25 late night. Working app on the device: Apps menu → YouTube →
+_Last updated 2026-12-26 late night. Working app on the device: Apps menu → YouTube →
 on-screen keyboard search → thumbnail result rows (4 visible: 160×90 thumb left,
 title/channel/duration right; thumbs load in the background and cache in
 App/YouTubeA30/thumbs/; last row `>> More results (page N)`) → video plays full
@@ -15,7 +15,7 @@ shadowing was removed — see Volume). The volume OSD bar was removed again
 A native Spruce YouTube app for the **Miyoo A30 on Spruce 4.7.0**: PyUI-native
 front end (`pyuiEntry`, PyUI's on-screen keyboard, `yt-dlp ytsearch`) + armhf
 **ytcedar** (Cedar VE hardware H.264 decode, FFmpeg 3.2 demux, Spruce SDL2 +
-ALSA; `ytcedar/`), ≤480p H.264/AAC.
+ALSA; `ytcedar/`), H.264/AAC at 144p-480p (home Quality row, default 480p).
 
 Spruce is open source: `github.com/spruceUI/spruceOS` (default branch
 `Development`). Its `RetroArch/platform/a30.button.mapping.nightmare.txt`
@@ -223,19 +223,22 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
     deps carried over from ffplay) + libvdecoder, libVE, libvideoengine,
     libawh264 (CedarX). SDL2/z/png come from `spruce/a30/sdl2`, alsa from the
     system. This device also still has the unused `bin/ffplay`.
-  - `yt-dlp` (2026.10.21), `buffering.raw`, `recent.txt` (user data)
+  - `yt-dlp` (2026.10.21), `buffering.raw`, `recent.txt` (user data),
+    `quality.txt` (created by the Quality row: 144/240/360/480, default 480)
 - `/mnt/SDCARD/stream/` is **MoonlightA30's directory** (its `launch.sh` uses
   `$DIR/bin/moonlight`, `$DIR/libs` 36 MB bundle, keys, rotate.txt,
   moonlight-apps.json) — do NOT delete. The bundled `libasound.so.2` in its
   `libs/` was renamed `.bundled` for the volume fix; verified moonlight 2.7.1
   still loads and prints usage with the system libasound (only the harmless
   "no version information available" warning).
-- Releases: latest is `dist/YouTubeA30-Spruce470-v1.10.zip` (GitHub release
-  v1.10) — zip root has `App/YouTubeA30/…` + README.md; extract to SD root on
+- Releases: latest is `dist/YouTubeA30-Spruce470-v1.12.zip` (GitHub release
+  v1.12) — zip root has `App/YouTubeA30/…` + README.md; extract to SD root on
   another A30 (Spruce 4.7.0), reboot. v1.0–v1.3 shipped ffplay; v1.4 shipped
   ytcedar v1 (stuttered — superseded); v1.5+ has the threaded ytcedar. v1.8
   was the first with the two 2026-12-26 ytcedar fixes; v1.9/1.10 shorten the
-  stall detect to 0.8 s and add the silent-stall (no frames) watchdog. Install from v1.5 or later.
+  stall detect to 0.8 s and add the silent-stall (no frames) watchdog; v1.11
+  adds the home-list Quality picker (144p-480p), v1.12 refreshes docs.
+  Install from v1.5 or later.
 - Build host Cybertron: container `mlbuild` (`podman exec mlbuild …`).
   ytcedar: source `~/build/moonlight-a30/src/ytcedar/` (build command in
   `ytcedar/README.md`), out `~/build/moonlight-a30/out/bin/ytcedar`, built
@@ -290,7 +293,7 @@ Rebuilt binary sha256 `96bca74d06db94d6710dd52905c95f80aaf3cd796302deddbd0cda507
   resolve; player re-resolve fixes it (log: `start failed, re-resolving`).
 - Long-video 403 (see Gotchas).
 - Idle shutdown during long playback: long_task.sh is used; untested for 40+ min.
-- Package as a release: DONE (GitHub releases up to v1.6); repo public since
+- Package as a release: DONE (GitHub releases up to v1.12); repo public since
   2026-12-25.
 - Upstream: report the a30-system.json clobbering race to spruceOS.
 - Memory bank `homelab/miyoo-a30.md` needs refreshing (edit on Box + sync.sh).

@@ -2,7 +2,7 @@
   "label": "YouTube",
   "icon": "icon.png",
   "pyuiEntry": "youtube_a30:run",
-  "description": "Search and watch YouTube (480p)",
+  "description": "Search and watch YouTube",
   "devices": ["MIYOO_A30"],
   "hideInSimpleMode": false
 }

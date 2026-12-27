@@ -2,7 +2,8 @@
 
 Search terms only (PyUI's own on-screen keyboard) -> yt-dlp ytsearch list ->
 thumbnail result rows (thumb left, text right, 4 visible, thumbs load in as
-you scroll) -> pick a result -> resolve h264<=480p + m4a URLs -> write
+you scroll) -> pick a result -> resolve H.264 (height <= quality.txt,
+                    default 480p) + m4a URLs -> write
 /tmp/yt_play.txt and hand off to play.sh through /tmp/cmd_to_run.sh, then exit
 PyUI so the player gets the screen and the sound device.
 """
@@ -38,7 +39,7 @@ THUMB_URL = "https://i.ytimg.com/vi/%s/mqdefault.jpg"
 RESUME_FILE = "/tmp/yt_resume.json"
 MARKER = "/tmp/yt_opened"
 
-# h264 only (the A33 has no AV1 decoder), <=480p video + m4a audio
+# h264 only (the A33 has no AV1 decoder), height <= quality.txt (144-480) + m4a audio
 QUALITY_FILE = APP_DIR + "/quality.txt"
 QUALITIES = [(144, "144p"), (240, "240p"), (360, "360p"), (480, "480p")]
 RESULTS = 12

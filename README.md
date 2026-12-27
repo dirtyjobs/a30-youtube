@@ -5,7 +5,7 @@ Native Spruce YouTube app: PyUI front end (on-screen keyboard search,
 the A30's Allwinner video engine (`ytcedar`, lifted from
 [Zandengoff's MiniFin-a30 repo](https://github.com/Zandengoff/MiniFin-a30),
 SDL2/ALSA audio, direct `/dev/fb0` rotation). Search terms
-only, no Google login, caps at 480p H.264/AAC.
+only, no Google login, H.264/AAC at 144p-480p (home Quality row, default 480p).
 
 **Status: working** (verified on hardware): launch YouTube from the Apps menu,
 search, browse thumbnail rows, pick a result — the video plays full screen with
@@ -28,7 +28,7 @@ Requires **Spruce 4.7.0 on a Miyoo A30**. No file editing, no SSH.
 
 1. Download the latest zip from
    [Releases](https://github.com/dirtyjobs/a30-youtube/releases/latest)
-   (`YouTubeA30-Spruce470-v1.6.zip`).
+   (`YouTubeA30-Spruce470-v1.12.zip`).
 2. Extract it onto the root of the SD card → `/mnt/SDCARD/App/YouTubeA30/…`.
 3. Reboot (or leave and re-enter PyUI). **YouTube** is in the Apps menu.
 
