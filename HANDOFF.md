@@ -255,8 +255,8 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   `libs/` was renamed `.bundled` for the volume fix; verified moonlight 2.7.1
   still loads and prints usage with the system libasound (only the harmless
   "no version information available" warning).
-- Releases: latest is `dist/YouTubeA30-Spruce470-v1.18.zip` (GitHub release
-  v1.18, docs refresh) — zip root has `App/YouTubeA30/…` + README.md; extract to SD root on
+- Releases: latest is `dist/YouTubeA30-Spruce470-v1.19.zip` (GitHub release
+  v1.19: yresolve VISIONOS-only + URL probe) — zip root has `App/YouTubeA30/…` + README.md; extract to SD root on
   another A30 (Spruce 4.7.0), reboot. v1.0–v1.3 shipped ffplay; v1.4 shipped
   ytcedar v1 (stuttered — superseded); v1.5+ has the threaded ytcedar. v1.8
   was the first with the two 2026-12-26 ytcedar fixes; v1.9/1.10 shorten the
@@ -266,8 +266,9 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   v1.14 direct search/resolve (`yresolve.py`, warm `ytworker.py`); v1.15
   channel search + Twitch-style grid rows; v1.16 `Recent searches:` /
   `Recent channels:` sections; v1.17 new `bin/ytcedar` (valid picture
-  rectangle — no green/smeared right edge at 144p/240p); v1.18 docs only.
-  Install from v1.5 or later.
+  rectangle — no green/smeared right edge at 144p/240p); v1.18 docs only;
+  v1.19 `yresolve.py` VISIONOS-only + open-ended Range URL probe (no more
+  IOS-client 403 bounces). Install from v1.5 or later.
 - Build host Cybertron: container `mlbuild` (`podman exec mlbuild …`).
   ytcedar: source `~/build/moonlight-a30/src/ytcedar/` (build command in
   `ytcedar/README.md`), out `~/build/moonlight-a30/out/bin/ytcedar`, built
