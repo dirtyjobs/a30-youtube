@@ -157,6 +157,120 @@ static double audio_time_now(Ctx *c)
     return t;
 }
 
+/* Minimal H.264 SPS geometry parser: Twitch splices its 256x144 ad slate
+ * into the channel's TS, so the picture size changes mid-stream and the VE
+ * decoder has to be reopened for it. */
+typedef struct { const unsigned char *p; int len, bit; } HBit;
+
+static int hb_get(HBit *b, int n)
+{
+    int v = 0;
+    while (n--) {
+        if (b->bit >= b->len * 8) return -1;
+        v = (v << 1) | ((b->p[b->bit >> 3] >> (7 - (b->bit & 7))) & 1);
+        b->bit++;
+    }
+    return v;
+}
+
+static int hb_ue(HBit *b)
+{
+    int z = 0;
+    for (;;) {
+        int x = hb_get(b, 1);
+        if (x < 0) return -1;
+        if (x) break;
+        if (++z > 31) return -1;
+    }
+    if (!z) return 0;
+    int v = hb_get(b, z);
+    if (v < 0) return -1;
+    return ((1 << z) - 1) + v;
+}
+
+static int hb_se(HBit *b)
+{
+    int v = hb_ue(b);
+    if (v < 0) return -1;
+    return (v & 1) ? (v + 1) / 2 : -(v / 2);
+}
+
+static int sps_size(const unsigned char *nal, int len, int *w, int *h)
+{
+    unsigned char rb[256];
+    int n = 0;
+    for (int i = 1; i < len && n < (int)sizeof rb; i++) {
+        if (i + 2 < len && nal[i] == 0 && nal[i + 1] == 0 && nal[i + 2] == 3) {
+            rb[n++] = 0;
+            i += 2;
+        } else {
+            rb[n++] = nal[i];
+        }
+    }
+    HBit b = { rb, n, 0 };
+    int profile = hb_get(&b, 8);
+    if (profile < 0 || hb_get(&b, 8) < 0 || hb_get(&b, 8) < 0) return 0;
+    if (hb_ue(&b) < 0) return 0;
+    if (profile == 100 || profile == 110 || profile == 122 || profile == 244 ||
+        profile == 44 || profile == 83 || profile == 86 || profile == 118 ||
+        profile == 128 || profile == 138 || profile == 139 || profile == 134 ||
+        profile == 135) {
+        int chroma = hb_ue(&b);
+        if (chroma < 0) return 0;
+        if (chroma == 3) hb_get(&b, 1);
+        if (hb_ue(&b) < 0 || hb_ue(&b) < 0) return 0;
+        hb_get(&b, 1);
+        if (hb_get(&b, 1) == 1) return 0;   /* scaling lists: not handled */
+    }
+    if (hb_ue(&b) < 0) return 0;
+    int poc = hb_ue(&b);
+    if (poc < 0) return 0;
+    if (poc == 0) {
+        if (hb_ue(&b) < 0) return 0;
+    } else if (poc == 1) {
+        hb_get(&b, 1);
+        if (hb_se(&b) < 0 || hb_se(&b) < 0) return 0;
+        int k = hb_ue(&b);
+        if (k < 0) return 0;
+        for (int i = 0; i < k; i++)
+            if (hb_se(&b) < 0) return 0;
+    }
+    if (hb_ue(&b) < 0) return 0;
+    hb_get(&b, 1);
+    int pw = hb_ue(&b), ph = hb_ue(&b);
+    if (pw < 0 || ph < 0) return 0;
+    int fmo = hb_get(&b, 1);
+    if (fmo < 0) return 0;
+    if (!fmo) hb_get(&b, 1);
+    hb_get(&b, 1);
+    int crop = hb_get(&b, 1);
+    if (crop < 0) return 0;
+    int l = 0, r = 0, t = 0, bo = 0;
+    if (crop) {
+        l = hb_ue(&b); r = hb_ue(&b); t = hb_ue(&b); bo = hb_ue(&b);
+        if (l < 0 || r < 0 || t < 0 || bo < 0) return 0;
+    }
+    *w = (pw + 1) * 16 - 2 * (l + r);
+    *h = (2 - fmo) * (ph + 1) * 16 - 2 * (t + bo);
+    return 1;
+}
+
+/* Geometry from an SPS carried by this access unit, if it has one. */
+static int au_sps_size(const unsigned char *p, int n, int *w, int *h)
+{
+    for (int i = 0; i + 4 < n; i++) {
+        if (p[i] != 0 || p[i + 1] != 0) continue;
+        int off;
+        if (p[i + 2] == 1) off = i + 3;
+        else if (p[i + 2] == 0 && p[i + 3] == 1) off = i + 4;
+        else continue;
+        if (off < n && (p[off] & 0x1f) == 7 && sps_size(p + off, n - off, w, h))
+            return 1;
+        i = off;
+    }
+    return 0;
+}
+
 typedef struct {
     Ctx *c;
     AVCodecContext *actx;
@@ -245,6 +359,7 @@ int main(int argc, char **argv)
     pthread_mutex_init(&c.am, NULL);
     Display *disp = NULL;
     CedarDec *cedar = NULL;
+    int dec_w = 0, dec_h = 0;
     pthread_t rthr, athr;
     int have_r = 0, have_a = 0;
     int stall = 0;
@@ -303,6 +418,10 @@ int main(int argc, char **argv)
             cedar = cedar_open(vw, vh);
             if (!cedar)
                 plog("ytcedar: Cedar VE open failed - no video");
+            else {
+                dec_w = vw;
+                dec_h = vh;
+            }
         }
     }
 
@@ -357,12 +476,36 @@ int main(int argc, char **argv)
         int send_fails = 0;
         double fail_t0 = 0;
         int pkts_since_pic = 0;
+        double last_pic_wall = now_sec();
         while (!g_stop && cedar) {
             if (!q_get(&c.vq, &pkt, &c.eof))
                 break;
             int64_t pts = -1;
             if (pkt.pts != AV_NOPTS_VALUE)
                 pts = av_rescale_q(pkt.pts, c.vst->time_base, AV_TIME_BASE_Q);
+            /* mid-stream SPS with a different geometry (Twitch ad slate):
+             * reopen the decoder at the new size instead of stalling on it */
+            {
+                int sw = 0, sh = 0;
+                if (au_sps_size(pkt.data, pkt.size, &sw, &sh) && sw > 0 && sh > 0 &&
+                    (sw != dec_w || sh != dec_h)) {
+                    plog("ytcedar: video %dx%d -> %dx%d, reopening decoder",
+                         dec_w, dec_h, sw, sh);
+                    cedar_close(cedar);
+                    cedar = NULL;
+                    dec_w = sw;
+                    dec_h = sh;
+                    display_set_video(disp, sw, sh, 1.0);
+                    cedar = cedar_open(sw, sh);
+                    if (!cedar) {
+                        plog("ytcedar: Cedar VE open failed for %dx%d", sw, sh);
+                        break;
+                    }
+                    first_vpts = -1;
+                    pkts_since_pic = 0;
+                    last_pic_wall = now_sec();
+                }
+            }
             if (cedar_send(cedar, pkt.data, pkt.size, pts) < 0) {
                 /* The VE's input buffer is full and stays full: the decoder
                  * has stopped consuming packets (seen after a Twitch ad
@@ -386,11 +529,18 @@ int main(int argc, char **argv)
             } else {
                 send_fails = 0;
                 pkts_since_pic++;
+                if (pkts_since_pic == 25 || pkts_since_pic == 150) {
+                    char sb[128];
+                    cedar_state(cedar, sb, sizeof sb);
+                    plog("ytcedar: %d packets without a picture (%s)",
+                         pkts_since_pic, sb);
+                }
             }
             av_packet_unref(&pkt);
             AVFrame *vf = NULL;
             while (cedar_receive(cedar, &vf) > 0 && !g_stop) {
                 pkts_since_pic = 0;
+                last_pic_wall = now_sec();
                 int64_t vp = cedar_pts(vf);
                 double vt = vp > 0 ? vp / 1e6 : -1.0;
                 int drop = 0;
@@ -438,12 +588,15 @@ int main(int argc, char **argv)
                     prof_report("live");
             }
             /* Silent stall: the VE keeps accepting packets but emits no
-             * pictures (seen after a Twitch ad break, older firmware state).
-             * ~60 packets is ~2 s at 30 fps; pause-safe (nothing is counted
-             * while SIGSTOPped). */
-            if (pkts_since_pic >= 60) {
-                plog("ytcedar: no video frames for %d packets, requesting restart",
-                     pkts_since_pic);
+             * pictures. The packet count alone can trip while the VE is just
+             * behind a burst of packets, so also require that no picture
+             * arrived for 4 s of wall time. Pause-safe: nothing is counted
+             * while SIGSTOPped. */
+            if (pkts_since_pic >= 60 && now_sec() - last_pic_wall > 4.0) {
+                char sb[128];
+                cedar_state(cedar, sb, sizeof sb);
+                plog("ytcedar: no video frames for %d packets, %.1f s (%s), requesting restart",
+                     pkts_since_pic, now_sec() - last_pic_wall, sb);
                 stall = 1;
                 g_stop = 1;
                 break;

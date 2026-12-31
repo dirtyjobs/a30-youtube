@@ -1,6 +1,6 @@
 # HANDOFF — a30-youtube
 
-_Last updated 2026-12-27. Working app on the device (v1.17): Apps menu →
+_Last updated 2026-12-31. Working app on the device (v1.20): Apps menu →
 YouTube → home list (`Search...`, `Search channels...`, `Quality: ...`, then the
 `Recent searches:` / `Recent channels:` sections) → innertube video search or
 channel search → thumbnail result rows (4 visible: 160×90 thumb left, one-line
@@ -255,8 +255,10 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   `libs/` was renamed `.bundled` for the volume fix; verified moonlight 2.7.1
   still loads and prints usage with the system libasound (only the harmless
   "no version information available" warning).
-- Releases: latest is `dist/YouTubeA30-Spruce470-v1.19.zip` (GitHub release
-  v1.19: yresolve VISIONOS-only + URL probe) — zip root has `App/YouTubeA30/…` + README.md; extract to SD root on
+- Releases: latest is `dist/YouTubeA30-Spruce470-v1.20.zip` (GitHub release
+  v1.20: new `bin/ytcedar` — reopens the Cedar decoder on a mid-stream
+  picture-size change (Twitch's 256x144 ad slate), time-based silent-stall
+  watchdog) — zip root has `App/YouTubeA30/…` + README.md; extract to SD root on
   another A30 (Spruce 4.7.0), reboot. v1.0–v1.3 shipped ffplay; v1.4 shipped
   ytcedar v1 (stuttered — superseded); v1.5+ has the threaded ytcedar. v1.8
   was the first with the two 2026-12-26 ytcedar fixes; v1.9/1.10 shorten the
@@ -268,7 +270,8 @@ PyUI in contrast reads event3 directly with its own naming (57=A, 29=B).
   `Recent channels:` sections; v1.17 new `bin/ytcedar` (valid picture
   rectangle — no green/smeared right edge at 144p/240p); v1.18 docs only;
   v1.19 `yresolve.py` VISIONOS-only + open-ended Range URL probe (no more
-  IOS-client 403 bounces). Install from v1.5 or later.
+  IOS-client 403 bounces); v1.20 new `bin/ytcedar` (SPS reopen on a mid-stream
+  picture-size change, time-based stall watchdog). Install from v1.5 or later.
 - Build host Cybertron: container `mlbuild` (`podman exec mlbuild …`).
   ytcedar: source `~/build/moonlight-a30/src/ytcedar/` (build command in
   `ytcedar/README.md`), out `~/build/moonlight-a30/out/bin/ytcedar`, built
@@ -303,9 +306,9 @@ Both bugs were in ytcedar's shared code and fixed here:
 
 At the time the rebuilt binary was sha256
 `96bca74d06db94d6710dd52905c95f80aaf3cd796302deddbd0cda5076824ccb` (later
-rebuilds superseded it — current `bin/ytcedar` is sha256 `8f0e09e2…`, see the
-2026-12-27 sections below; it sits in both `App/YouTubeA30/bin/ytcedar` and
-`App/TwitchA30/bin/ytcedar`).
+rebuilds superseded it — `bin/ytcedar` was sha256 `8f0e09e2…` until
+2026-12-31, now `bde7acc1…`, see the 2026-12-31 section below; it sits in both
+`App/YouTubeA30/bin/ytcedar` and `App/TwitchA30/bin/ytcedar`).
 
 ## 2026-12-27: NEON draw path; restart on stall; prof switch
 
@@ -449,3 +452,29 @@ rebuilds superseded it — current `bin/ytcedar` is sha256 `8f0e09e2…`, see th
 - Public repo `github.com/dirtyjobs/a30-youtube`; commit identity
   `dirtyjobs <dirtyjobs@users.noreply.github.com>` (per-commit, set on Cybertron,
   `gh` auth lives there).
+
+## 2026-12-31: mid-stream SPS change → decoder reopen; time-based watchdog (v1.20)
+
+Triggered by Twitch on the A30 (a30-twitch): the 360p30 rendition's ad slate
+(256x144, Main@L1.2, `pic_order_cnt_type=0`, 4 refs, B-slices) is spliced
+inline into the channel TS, mid-segment, with its own SPS. ytcedar opened the
+VE decoder at the session's first geometry and never re-inited, so the VE went
+silent at the splice (`no video frames for 60 packets`, rc=4).
+
+- `ytcedar/ytcedar.c`: minimal H.264 SPS geometry parser (`sps_size` /
+  `au_sps_size`, Main/High without scaling lists). When an AU's SPS reports a
+  different picture size than the open decoder, close and reopen the cedar
+  decoder at the new size, `display_set_video()`, re-anchor the clock — log
+  `ytcedar: video 480x360 -> 256x144, reopening decoder`.
+- Silent-stall watchdog: `pkts_since_pic >= 60` **and** 4 s wall time since
+  the last picture. The packet count alone false-tripped when the VE lagged a
+  burst of fed packets (seen on good content with local files and HLS bursts).
+  The stall line now carries `cedar_state()` (`valid/empty/total/sdata/
+  sframe/last_r`, from `video_cedar.c`).
+- New binary sha256 `bde7acc1a699dca06a25f7eeebf39c484d078fab6ec612bb66553a63849deded`
+  (installed in `App/YouTubeA30/bin/ytcedar` + `App/TwitchA30/bin/ytcedar`).
+  Device tests: 480x360→256x144 clip 3/3 rc=0 with the reopen, slate-only clip
+  2/2 rc=0, 100 s live pipe clean; Twitch 12 s 480x360 capture 3/3.
+- Build: cybertron container `mlbuild`, `/src/ytcedar`, now scripted as
+  `~/build/moonlight-a30/build_ytcedar.sh` (source of truth: Box
+  `~/Projects/a30-youtube/ytcedar`, synced to `~/a30repo-sync2` for commits).

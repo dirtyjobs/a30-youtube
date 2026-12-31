@@ -79,6 +79,23 @@ is logged once per geometry.
 (`PROF live recv=.. presented=.. ms/recv: convert=(cvtfmt= ..) ...`, thread
 CPU clock), which is how the numbers below were taken.
 
+## Mid-stream SPS change + watchdog (2026-12-31)
+
+Twitch splices its 256x144 ad slate (Main@L1.2, `pic_order_cnt_type=0`, 4
+refs, B-slices) inline into the channel TS, mid-segment, with its own SPS.
+`ytcedar.c` now parses each AU's SPS (`sps_size`/`au_sps_size`, minimal Main
+/ High without scaling lists) and, when the picture size differs from the open
+decoder, closes and reopens the Cedar decoder at the new size and calls
+`display_set_video()` — log line `ytcedar: video 480x360 -> 256x144, reopening
+decoder`. `cedar_state()` (video_cedar.c) returns a one-line decoder snapshot
+(`valid/empty/total/sdata/sframe/last_r`) used in the stall diagnostics.
+
+The silent-stall watchdog is now time-based: `pkts_since_pic >= 60` **and**
+4 s wall-clock since the last picture (packet count alone fired whenever the
+VE lagged a burst of fed packets). Build script on cybertron:
+`~/build/moonlight-a30/build_ytcedar.sh`; installed binary sha256
+`bde7acc1a699dca06a25f7eeebf39c484d078fab6ec612bb66553a63849deded`.
+
 ## Measured on the A30 (one core = 100%, frequency-normalized to 1344 MHz)
 
 | path (854×480@30 in → 640×360) | CPU per frame | frames presented |

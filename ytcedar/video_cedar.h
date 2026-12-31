@@ -22,5 +22,7 @@ int cedar_convert(CedarDec *d, const AVFrame *f, Display *disp);
 void cedar_discard(CedarDec *d);
 void cedar_flush(CedarDec *d);
 void cedar_close(CedarDec *d);
+/* Diagnostics: decoder queue state, one line into buf. */
+int cedar_state(CedarDec *d, char *buf, int n);
 
 #endif

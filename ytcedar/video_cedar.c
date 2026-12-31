@@ -44,6 +44,12 @@ struct CedarDec {
 
     unsigned char *conv_buf;   /* reusable MB32->NV21 frame buffer */
     size_t conv_cap;
+
+    /* diagnostics for the stall watchdog */
+    int last_r;
+    int n_reschange;
+    int n_reqnull;
+    int n_calls;
 };
 
 static int find_aud(const unsigned char *b, size_t n, size_t start)
@@ -95,7 +101,7 @@ static int take_picture(CedarDec *d, AVFrame **out)
     if (!d->cur) {
         if (ValidPictureNum(d->dec, 0) <= 0) return 0;
         d->cur = RequestPicture(d->dec, 0);
-        if (!d->cur) return 0;
+        if (!d->cur) { d->n_reqnull++; return 0; }
     }
     VideoPicture *p = d->cur;
     d->cur = NULL;
@@ -194,11 +200,28 @@ int cedar_receive(CedarDec *d, AVFrame **out)
     }
     for (int i = 0; i < 4; i++) {
         int r = DecodeVideoStream(d->dec, 0, 0, 0, 0);
+        d->last_r = r;
+        d->n_calls++;
+        if (r == VDECODE_RESULT_RESOLUTION_CHANGE) d->n_reschange++;
         if (take_picture(d, out)) return 1;
         if (r == VDECODE_RESULT_NO_BITSTREAM) break;
         usleep(1000);
     }
     return 0;
+}
+
+/* One-line decoder state for the stall diagnostics in ytcedar.c. */
+int cedar_state(CedarDec *d, char *buf, int n)
+{
+    if (!d || !d->dec) { snprintf(buf, n, "closed"); return 0; }
+    int v = ValidPictureNum(d->dec, 0);
+    int e = EmptyPictureBufferNum(d->dec, 0);
+    int t = TotalPictureBufferNum(d->dec, 0);
+    int sd = VideoStreamDataSize(d->dec, 0);
+    int sf = VideoStreamFrameNum(d->dec, 0);
+    snprintf(buf, n, "valid=%d empty=%d total=%d sdata=%d sframe=%d last_r=%d resc=%d reqnull=%d calls=%d",
+             v, e, t, sd, sf, d->last_r, d->n_reschange, d->n_reqnull, d->n_calls);
+    return v;
 }
 
 int cedar_drain(CedarDec *d, AVFrame **out)
